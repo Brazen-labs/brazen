@@ -48,7 +48,7 @@ export default function Footer() {
 
         <div className="border-t border-border mt-8 pt-6 flex flex-col sm:flex-row justify-between items-center gap-4 text-sm text-body">
           <p>© 2026 Brazen — testnet demo.</p>
-          <p>Ethereum Sepolia × HSK Chain Testnet</p>
+          <p>Stellar Testnet × Stellar Soroban</p>
         </div>
       </div>
     </footer>

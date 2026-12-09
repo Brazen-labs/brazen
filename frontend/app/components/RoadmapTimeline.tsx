@@ -9,9 +9,9 @@ const phases: Phase[] = [
     label: "Phase 1 — Now",
     title: "Hackathon MVP",
     points: [
-      "Gasless deposit via signed permit (EIP-3009) on Sepolia, with recipient separate from payer from day one",
+      "SEP-41 USDC deposit into Soroban source_vault on Stellar, with recipient separate from payer from day one",
       "A callable POST /pay API — a human uses it through the app, an agent calls it directly",
-      "Single permissioned relayer for fast release from a pre-funded pool on HSK Chain Testnet — custodial, stated openly",
+      "Single permissioned relayer for fast release from a pre-funded Soroban dest_pool on Stellar Testnet — custodial, stated openly",
     ],
   },
   {
@@ -20,7 +20,7 @@ const phases: Phase[] = [
     points: [
       "Replace the single relayer with a bonded watcher network — multiple attestations before release, stake at risk for misbehavior",
       "Integrate Circle's CCTP as a trust-minimized alternative for users who prefer canonical-bridge guarantees",
-      "Add more destination chains beyond HSK",
+      "Expand Stellar Mainnet liquidity pools and multi-network agent corridors",
     ],
   },
   {

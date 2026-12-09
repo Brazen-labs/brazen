@@ -15,10 +15,10 @@ export default function BridgePage() {
       <main className="flex flex-1 flex-col items-center px-6 py-16 md:py-24">
         <div className="w-full max-w-md text-center">
           <h1 className="text-4xl font-bold tracking-tight text-ink md:text-5xl">
-            Bridge USDC to HSK Testnet
+            Settle USDC on Stellar Soroban
           </h1>
           <p className="mt-3 text-lg text-body">
-            Sign once, pay no gas. Send to your own wallet or someone else&apos;s.
+            Fast SEP-41 escrow and instant pool release. Pay yourself or another Stellar account or agent.
           </p>
         </div>
 

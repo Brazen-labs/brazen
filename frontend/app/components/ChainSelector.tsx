@@ -1,17 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-
-type SourceChain = "sepolia" | "baseSepolia";
-
-const chainLabels: Record<SourceChain, string> = {
-  sepolia: "Ethereum Sepolia",
-  baseSepolia: "Base Sepolia",
-};
+import { STELLAR_NETWORKS, type StellarSourceNetwork } from "@/lib/stellar";
 
 interface ChainSelectorProps {
-  selected: SourceChain;
-  onChange: (chain: SourceChain) => void | Promise<void>;
+  selected: StellarSourceNetwork;
+  onChange: (chain: StellarSourceNetwork) => void | Promise<void>;
   disabled?: boolean;
 }
 
@@ -32,6 +26,8 @@ export default function ChainSelector({ selected, onChange, disabled }: ChainSel
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [open]);
 
+  const networks = Object.keys(STELLAR_NETWORKS) as StellarSourceNetwork[];
+
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
       <div className="relative" ref={containerRef}>
@@ -43,7 +39,7 @@ export default function ChainSelector({ selected, onChange, disabled }: ChainSel
           disabled={disabled}
           className="inline-flex items-center gap-2 rounded-full border border-border bg-white px-4 py-2.5 text-base font-medium text-ink transition-colors hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {chainLabels[selected]}
+          {STELLAR_NETWORKS[selected].displayName}
           <svg
             width="14"
             height="14"
@@ -63,7 +59,7 @@ export default function ChainSelector({ selected, onChange, disabled }: ChainSel
 
         {open && (
           <div className="absolute left-0 top-full z-10 mt-2 w-52 overflow-hidden rounded-xl border border-border bg-white shadow-sm">
-            {(Object.keys(chainLabels) as SourceChain[]).map((chain) => (
+            {networks.map((chain) => (
               <button
                 key={chain}
                 type="button"
@@ -75,7 +71,7 @@ export default function ChainSelector({ selected, onChange, disabled }: ChainSel
                   chain === selected ? "text-accent" : "text-ink"
                 }`}
               >
-                {chainLabels[chain]}
+                {STELLAR_NETWORKS[chain].displayName}
               </button>
             ))}
           </div>
@@ -85,7 +81,7 @@ export default function ChainSelector({ selected, onChange, disabled }: ChainSel
       <div>
         <span className="block text-base font-medium text-ink mb-1.5 opacity-60">To</span>
         <span className="inline-flex items-center rounded-full border border-border bg-badge-bg px-4 py-2.5 text-base font-medium text-ink opacity-60">
-          HSK Chain Testnet
+          Stellar Soroban Pool
         </span>
       </div>
     </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { getStellarNetworkByChainId } from "@/lib/stellar";
 
 type PaymentStatus =
   | {
@@ -22,7 +23,7 @@ type PaymentStatus =
       fromChainId: number;
       toChainId: number;
       createdAt: number;
-      sepoliaTxHash: string;
+      sourceTxHash: string;
     }
   | {
       id: string;
@@ -33,8 +34,8 @@ type PaymentStatus =
       fromChainId: number;
       toChainId: number;
       createdAt: number;
-      sepoliaTxHash: string;
-      hskTxHash: string;
+      sourceTxHash: string;
+      destTxHash: string;
       explanation: string;
     }
   | {
@@ -53,24 +54,22 @@ const RELAYER_URL = process.env.NEXT_PUBLIC_RELAYER_API_URL;
 const POLL_INTERVAL_MS = 2000;
 const MAX_CONSECUTIVE_FAILURES = 3;
 
-const SEPOLIA_EXPLORER = (hash: string) => `https://sepolia.etherscan.io/tx/${hash}`;
-const HSK_EXPLORER = (hash: string) => `https://testnet-explorer.hsk.xyz/tx/${hash}`;
-
 function Spinner() {
   return (
     <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-accent border-t-transparent" />
   );
 }
 
-function ElapsedTime({ createdAt }: { createdAt: number }) {
+function ElapsedTime({ createdAt, frozen }: { createdAt: number; frozen: boolean }) {
   const [elapsedMs, setElapsedMs] = useState(() => Date.now() - createdAt);
 
   useEffect(() => {
+    if (frozen) return;
     const interval = setInterval(() => {
       setElapsedMs(Date.now() - createdAt);
     }, 250);
     return () => clearInterval(interval);
-  }, [createdAt]);
+  }, [createdAt, frozen]);
 
   const seconds = Math.max(0, elapsedMs / 1000).toFixed(1);
   return <span>{seconds}s elapsed</span>;
@@ -100,6 +99,10 @@ export default function StatusTracker({ paymentId }: { paymentId: string }) {
     let intervalId: ReturnType<typeof setInterval> | null = null;
 
     const poll = async () => {
+      if (!RELAYER_URL) {
+        setFailureCount(MAX_CONSECUTIVE_FAILURES);
+        return;
+      }
       try {
         const res = await fetch(`${RELAYER_URL}/status/${paymentId}`);
 
@@ -163,7 +166,7 @@ export default function StatusTracker({ paymentId }: { paymentId: string }) {
       <div className="rounded-2xl border border-border bg-surface p-6 md:p-8">
         <div className="flex items-center gap-3">
           <Spinner />
-          <p className="text-base font-medium text-ink">Fetching payment status...</p>
+          <p className="text-base font-medium text-ink">Fetching Stellar settlement status...</p>
         </div>
       </div>
     );
@@ -181,6 +184,10 @@ export default function StatusTracker({ paymentId }: { paymentId: string }) {
     );
   }
 
+  const sourceNetwork = getStellarNetworkByChainId(status.fromChainId);
+  const destNetwork = getStellarNetworkByChainId(status.toChainId);
+  const isTerminal = status.state === "released" || status.state === "failed";
+
   return (
     <div className="rounded-2xl border border-border bg-surface p-6 md:p-8">
       <div className="flex items-center justify-between">
@@ -188,14 +195,16 @@ export default function StatusTracker({ paymentId }: { paymentId: string }) {
           Payment Status
         </span>
         <span className="text-sm text-body">
-          <ElapsedTime createdAt={status.createdAt} />
+          <ElapsedTime createdAt={status.createdAt} frozen={isTerminal} />
         </span>
       </div>
 
       {status.state === "pending_deposit" && (
         <div className="mt-6 flex items-center gap-3">
           <Spinner />
-          <p className="text-base font-medium text-ink">Depositing on Sepolia...</p>
+          <p className="text-base font-medium text-ink">
+            Escrowing in source_vault on {sourceNetwork.displayName}...
+          </p>
         </div>
       )}
 
@@ -204,11 +213,14 @@ export default function StatusTracker({ paymentId }: { paymentId: string }) {
           <div className="flex items-center gap-3">
             <Spinner />
             <p className="text-base font-medium text-ink">
-              Deposit confirmed. Releasing on HSK testnet...
+              Deposit confirmed. Releasing from dest_pool on {destNetwork.displayName}...
             </p>
           </div>
           <div className="mt-4">
-            <ExplorerLink href={SEPOLIA_EXPLORER(status.sepoliaTxHash)} label="View Sepolia deposit" />
+            <ExplorerLink
+              href={sourceNetwork.explorerTxUrl(status.sourceTxHash)}
+              label={`View ${sourceNetwork.shortName} deposit`}
+            />
           </div>
         </div>
       )}
@@ -219,7 +231,7 @@ export default function StatusTracker({ paymentId }: { paymentId: string }) {
             <span className="flex h-8 w-8 items-center justify-center rounded-full bg-badge-bg text-accent">
               ✓
             </span>
-            <p className="text-base font-semibold text-ink">Bridge complete</p>
+            <p className="text-base font-semibold text-ink">Settlement complete</p>
           </div>
 
           <div className="mt-5 rounded-xl border border-border bg-badge-bg/40 p-4">
@@ -227,15 +239,21 @@ export default function StatusTracker({ paymentId }: { paymentId: string }) {
           </div>
 
           <div className="mt-5 flex flex-wrap gap-3">
-            <ExplorerLink href={SEPOLIA_EXPLORER(status.sepoliaTxHash)} label="View Sepolia deposit" />
-            <ExplorerLink href={HSK_EXPLORER(status.hskTxHash)} label="View HSK release" />
+            <ExplorerLink
+              href={sourceNetwork.explorerTxUrl(status.sourceTxHash)}
+              label={`View ${sourceNetwork.shortName} deposit`}
+            />
+            <ExplorerLink
+              href={destNetwork.explorerTxUrl(status.destTxHash)}
+              label="View Stellar Expert release"
+            />
           </div>
         </div>
       )}
 
       {status.state === "failed" && (
         <div className="mt-6">
-          <p className="text-base font-semibold text-ink">Bridge failed</p>
+          <p className="text-base font-semibold text-ink">Settlement failed</p>
           <div className="mt-3 rounded-xl border border-border bg-surface p-4">
             <p className="break-words text-base text-body">{status.error}</p>
           </div>
