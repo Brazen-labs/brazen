@@ -1,0 +1,9 @@
+# Default owners for everything in the repository
+* @Brazen-labs/maintainers @stephanieoghenemega-eng
+
+# Subsystem ownership
+/contracts/ @stephanieoghenemega-eng
+/relayer/ @stephanieoghenemega-eng
+/frontend/ @stephanieoghenemega-eng
+/.github/ @stephanieoghenemega-eng
+/SECURITY.md @stephanieoghenemega-eng

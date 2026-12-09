@@ -1,7 +1,8 @@
 # Brazen
 
+[![CI](https://github.com/Brazen-labs/brazen/actions/workflows/ci.yml/badge.svg)](https://github.com/Brazen-labs/brazen/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Soroban SDK](https://img.shields.io/badge/Soroban%20SDK-v27.0.5-orange.svg)](https://soroban.stellar.org/)
+[![Soroban SDK](https://img.shields.io/badge/Soroban%20SDK-v27-orange.svg)](https://soroban.stellar.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 [![Contributor Covenant](https://img.shields.io/badge/Contributor%20Covenant-2.1-4baaaa.svg)](CODE_OF_CONDUCT.md)
 
@@ -86,22 +87,28 @@ npm run dev
 
 ---
 
-## Documentation & Contribution Platform
+## Documentation & Community
 
 | Document | Description |
 |---|---|
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Contributor guidelines, coding standards, and PR workflows |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Full contributor handbook, setup, security invariants, and CI checklist |
+| [CHANGELOG.md](CHANGELOG.md) | Version history and release notes |
+| [SUPPORT.md](SUPPORT.md) | Getting help and reporting issues |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Community code of conduct |
-| [SECURITY.md](SECURITY.md) | Security vulnerability disclosure process |
-| [docs/CONTRIBUTING_GUIDE.md](docs/CONTRIBUTING_GUIDE.md) | In-depth development guide for contracts, relayer, and frontend |
+| [SECURITY.md](SECURITY.md) | Private vulnerability disclosure policy |
+| [docs/CONTRIBUTING_GUIDE.md](docs/CONTRIBUTING_GUIDE.md) | Local Stellar standalone sandbox and CLI workflow |
 | [docs/SOROBAN_ARCHITECTURE.md](docs/SOROBAN_ARCHITECTURE.md) | Technical architecture of Stellar Soroban contracts and events |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Protocol design, routing, and trust model |
-| [docs/SMART_CONTRACTS.md](docs/SMART_CONTRACTS.md) | Smart contracts specifications and network configurations |
+| [docs/SMART_CONTRACTS.md](docs/SMART_CONTRACTS.md) | Smart contract specifications and Stellar network configurations |
 | [docs/TECH_STACK.md](docs/TECH_STACK.md) | Tools and frameworks used across the stack |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Protocol roadmap and milestones |
 
 ---
 
+## Contributing
+
+Contributions are welcome! Check [good first issues](https://github.com/Brazen-labs/brazen/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) and read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+
 ## License
 
-MIT
+Released under the [MIT License](LICENSE).
