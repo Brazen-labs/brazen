@@ -68,9 +68,11 @@ npm run dev
 ```
 
 Relayer endpoints:
-- `GET /health` — service status, uptime, and supported chain IDs
+- `GET /health` — service status, uptime, and supported Stellar chain IDs
+- `GET /networks` — machine-readable Stellar Testnet / Futurenet network & RPC directory for agents
+- `GET /stats` — live settlement counts and volume (in 7-decimal stroops)
 - `POST /quote` — dry-run route & fee evaluation without executing a transfer
-- `POST /pay` — submit a cross-chain payment (supports `Idempotency-Key` header for safe retries)
+- `POST /pay` — submit a Stellar settlement payment (supports `Idempotency-Key` header for safe retries)
 - `GET /payments` — list recent payments (filterable by `payer`, `recipient`, `state`, `limit`)
 - `GET /status/:id` — inspect a single payment's settlement status
 

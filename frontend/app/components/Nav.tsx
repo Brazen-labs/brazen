@@ -15,13 +15,13 @@ export default function Nav() {
           <Link href="/" className="hover:text-accent transition-colors">
             Home
           </Link>
-          <Link href="#how-it-works" className="hover:text-accent transition-colors">
+          <Link href="/#how-it-works" className="hover:text-accent transition-colors">
             How it Works
           </Link>
-          <Link href="#roadmap" className="hover:text-accent transition-colors">
+          <Link href="/#roadmap" className="hover:text-accent transition-colors">
             Roadmap
           </Link>
-          <Link href="#faq" className="hover:text-accent transition-colors">
+          <Link href="/#faq" className="hover:text-accent transition-colors">
             FAQ
           </Link>
         </div>
@@ -29,16 +29,16 @@ export default function Nav() {
         <div className="flex items-center gap-4">
           <WalletConnectButton />
           <Link
-            href="/docs"
+            href="/dashboard"
             className="hidden sm:inline text-base font-medium text-ink hover:text-accent transition-colors"
           >
-            Docs
+            Dashboard
           </Link>
           <Link
             href="/bridge"
             className="bg-ink text-white rounded-full px-5 py-2.5 text-base font-medium hover:opacity-90 transition-opacity"
           >
-            Bridge Now
+            Settle Now
           </Link>
         </div>
       </div>
