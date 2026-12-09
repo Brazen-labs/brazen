@@ -1,8 +1,9 @@
 import "dotenv/config";
-import { formatUnits } from "viem";
+import { randomUUID } from "node:crypto";
+import { formatStroops, STELLAR_TESTNET_CHAIN_ID } from "../src/chains/stellar.js";
 
-const API_BASE = `http://localhost:${process.env.PORT ?? 3001}`;
-const AMOUNT = 1_000_000n;
+const API_BASE = process.env.RELAYER_API_URL ?? `http://localhost:${process.env.PORT ?? 3001}`;
+const AMOUNT_STROOPS = 10_000_000n; // 1 USDC (7 decimals)
 
 interface PayResponse {
   id: string;
@@ -16,8 +17,8 @@ interface PayResponse {
 
 type StatusResponse =
   | { state: "pending_deposit" }
-  | { state: "deposit_confirmed"; sepoliaTxHash: string }
-  | { state: "released"; sepoliaTxHash: string; hskTxHash: string; explanation: string }
+  | { state: "deposit_confirmed"; sourceTxHash: string }
+  | { state: "released"; sourceTxHash: string; destTxHash: string; explanation: string }
   | { state: "failed"; error: string };
 
 function requireEnv(name: string): string {
@@ -32,57 +33,55 @@ async function pollStatus(id: string, timeoutMs: number): Promise<StatusResponse
     const res = await fetch(`${API_BASE}/status/${id}`);
     const status = (await res.json()) as StatusResponse;
     if (status.state === "released" || status.state === "failed") return status;
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await new Promise((resolve) => setTimeout(resolve, 1500));
   }
-  throw new Error("Timed out waiting for payment status to resolve");
+  throw new Error("Timed out waiting for Stellar settlement status to resolve");
 }
 
 async function main() {
-  const payer = requireEnv("SEPOLIA_RELAYER_TEST_PAYER");
-  const recipient = requireEnv("AGENT_B_ADDRESS");
+  const payer = requireEnv("STELLAR_TEST_PAYER");
+  const recipient = requireEnv("STELLAR_TEST_RECIPIENT");
 
   console.log(`Payer:     ${payer}`);
-  console.log(`Recipient: ${recipient} (different wallet — agent-to-agent case)`);
-  console.log(`Amount:    ${formatUnits(AMOUNT, 6)} USDC`);
+  console.log(`Recipient: ${recipient}`);
+  console.log(`Amount:    ${formatStroops(AMOUNT_STROOPS)} USDC`);
 
   const payRes = await fetch(`${API_BASE}/pay`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": randomUUID(),
+    },
     body: JSON.stringify({
-      fromChainId: 11155111,
-      toChainId: 133,
+      fromChainId: STELLAR_TESTNET_CHAIN_ID,
+      toChainId: STELLAR_TESTNET_CHAIN_ID,
       payer,
       recipient,
-      amount: AMOUNT.toString(),
+      amount: AMOUNT_STROOPS.toString(),
     }),
   });
 
-  if (payRes.status !== 202) {
-    const body = await payRes.text();
-    throw new Error(`POST /pay failed with ${payRes.status}: ${body}`);
+  if (payRes.status !== 202 && payRes.status !== 200) {
+    throw new Error(`POST /pay failed (${payRes.status}): ${await payRes.text()}`);
   }
 
   const { id, decision } = (await payRes.json()) as PayResponse;
-  console.log(`Payment id: ${id}`);
-  console.log(`Fee: ${formatUnits(BigInt(decision.feeAmount), 6)} USDC, payout: ${formatUnits(BigInt(decision.payoutAmount), 6)} USDC`);
+  console.log(`Payment ID: ${id}`);
+  console.log(`Fee: ${formatStroops(BigInt(decision.feeAmount))} USDC (${decision.feeBps} bps)`);
+  console.log(`Payout: ${formatStroops(BigInt(decision.payoutAmount))} USDC`);
 
-  const finalStatus = await pollStatus(id, 120_000);
-
+  const finalStatus = await pollStatus(id, 60_000);
   if (finalStatus.state === "failed") {
-    throw new Error(`Round trip failed: ${finalStatus.error}`);
+    throw new Error(`Settlement failed: ${finalStatus.error}`);
   }
-  if (finalStatus.state !== "released") {
-    throw new Error(`Unexpected terminal state: ${finalStatus.state}`);
+  if (finalStatus.state === "released") {
+    console.log(`Source Tx: https://stellar.expert/explorer/testnet/tx/${finalStatus.sourceTxHash}`);
+    console.log(`Dest Tx:   https://stellar.expert/explorer/testnet/tx/${finalStatus.destTxHash}`);
+    console.log(`Summary:   ${finalStatus.explanation}`);
   }
-
-  console.log("");
-  console.log("Round trip complete.");
-  console.log(`Sepolia deposit tx: https://sepolia.etherscan.io/tx/${finalStatus.sepoliaTxHash}`);
-  console.log(`HSK release tx:     https://testnet-explorer.hsk.xyz/tx/${finalStatus.hskTxHash}`);
-  console.log(`Explanation: ${finalStatus.explanation}`);
 }
 
-main().catch((error) => {
-  console.error(error);
+void main().catch((err) => {
+  console.error(err);
   process.exit(1);
 });
