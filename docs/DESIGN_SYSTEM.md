@@ -38,7 +38,7 @@ Logo + wordmark (left) — centered nav links — right-aligned "Sign in" (text 
 ### Hero visual — triple phone mockup
 Three angled phone frames, center one largest/frontmost, slightly overlapping, each showing a different product screen, small floating UI accents (icon chips) near the edges.
 **Brazen version — three screens to show:**
-1. Left phone: the bridge intent screen (amount input + "Bridge USDC → HSK" style chat/form)
+1. Left phone: the settlement intent screen (amount input + "Settle USDC on Stellar Soroban" style form)
 2. Center (largest) phone: the live routing decision screen — gas price comparison, selected corridor highlighted, similar to how the reference shows a "Featured Jobs" list with one item highlighted in an orange outline
 3. Right phone: the success/receipt screen — amount received, fee, both explorer links, styled like the reference's dark/orange "applicant" detail screen for visual contrast
 

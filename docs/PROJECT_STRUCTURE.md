@@ -1,89 +1,62 @@
 # Project Structure
 
-Brazen is a monorepo with three deployable pieces (contracts, relayer/agent, frontend) plus docs. Keep it this way — it lets the AI coding agent work on one piece at a time without stepping on the others' context.
+Brazen is a monorepo organized into three self-contained packages: **Stellar Soroban smart contracts**, a **Node.js / TypeScript relayer**, and a **Next.js 16 frontend**.
 
-```
+```text
 brazen/
-├── contracts/                     # Foundry project
-│   ├── src/
-│   │   ├── SourceVault.sol        # Sepolia: pulls USDC via EIP-3009 permit, emits BridgeRequested
-│   │   ├── DestPool.sol           # HSK testnet: pre-funded pool, relayer-only release()
-│   │   └── interfaces/
-│   │       └── IERC20Permit3009.sol
-│   ├── test/
-│   │   ├── SourceVault.t.sol
-│   │   └── DestPool.t.sol
-│   ├── script/
-│   │   ├── DeploySourceVault.s.sol
-│   │   └── DeployDestPool.s.sol
-│   ├── foundry.toml
-│   └── .env.example               # PRIVATE_KEY, SEPOLIA_RPC_URL, HSK_RPC_URL
-│
-├── relayer/                       # Node/TypeScript agent — the "AI" in Brazen
-│   ├── src/
-│   │   ├── agent/
-│   │   │   ├── router.ts          # deterministic route/fee decision (gas + liquidity check)
-│   │   │   └── explain.ts         # LLM call: turns the route decision into a human-readable reply
-│   │   ├── chains/
-│   │   │   ├── sepolia.ts         # viem client, contract instance, gas oracle
-│   │   │   └── hsk.ts             # viem client, contract instance, chain 133 config
-│   │   ├── services/
-│   │   │   ├── relay.ts           # submits deposit tx + release tx, holds the relayer key
-│   │   │   ├── liquidity.ts       # checks DestPool balance before releasing
-│   │   │   └── events.ts          # watches BridgeRequested / Released events
-│   │   ├── api/                   # the actual product surface — called by the frontend AND by agents directly
-│   │   │   └── routes.ts          # POST /pay { fromChain, toChain, amount, recipient, signature }, GET /status/:id
-│   │   └── index.ts
+├── contracts/                     # Stellar Soroban Rust workspace (soroban-sdk v27)
+│   ├── Cargo.toml                 # Workspace manifest
+│   ├── source_vault/
+│   │   ├── Cargo.toml
+│   │   ├── src/lib.rs             # SEP-41 escrow, PaymentRecord storage, pause, sweep, unit tests
+│   │   └── test_snapshots/        # Soroban ledger snapshots
+│   └── dest_pool/
+│       ├── Cargo.toml
+│       ├── src/lib.rs             # Replay-protected release, fees, LP management, pause, unit tests
+│       └── test_snapshots/        # Soroban ledger snapshots
+├── relayer/                       # Node.js / TypeScript settlement API & Soroban RPC client
+│   ├── package.json
+│   ├── .env.example
 │   ├── scripts/
-│   │   └── agent-to-agent-demo.ts # two-terminal demo: Agent A pays Agent B cross-chain, no browser involved
+│   │   ├── test-round-trip.ts     # End-to-end Stellar Testnet round-trip check
+│   │   └── agent-to-agent-demo.ts # Programmatic Agent A -> Agent B settlement demo
+│   └── src/
+│       ├── index.ts               # Express server, CORS, 64kb body limit, GET /health
+│       ├── chains/
+│       │   └── stellar.ts         # Soroban JSON-RPC client, StrKey validation, stroop helpers
+│       ├── agent/
+│       │   ├── router.ts          # Deterministic route evaluation & fee calculation
+│       │   └── explain.ts         # Optional human-readable settlement summary
+│       ├── services/
+│       │   ├── liquidity.ts       # Destination pool liquidity verification
+│       │   ├── relay.ts           # source_vault::deposit & dest_pool::release submission
+│       │   └── events.ts          # Soroban getEvents polling watchers
+│       └── api/
+│           ├── routes.ts          # /networks, /stats, /quote, /pay (Idempotency-Key), /payments, /status/:id
+│           └── routes.test.ts     # Offline unit test suite (node:test + tsx)
+├── frontend/                      # Next.js 16 + React 19 + Tailwind CSS v4 dApp
 │   ├── package.json
-│   └── .env.example                # PRIVATE_KEY (relayer wallet), RPC URLs, ANTHROPIC_API_KEY
-│
-├── frontend/                      # Next.js app
-│   ├── app/
-│   │   ├── page.tsx                # landing page (see docs/DESIGN_SYSTEM.md)
-│   │   ├── bridge/
-│   │   │   └── page.tsx            # the actual product: connect, sign, watch status
-│   │   ├── dashboard/
-│   │   │   └── page.tsx            # bridge history / stats
-│   │   └── components/
-│   │       ├── Nav.tsx
-│   │       ├── Hero.tsx
-│   │       ├── PhoneMockupStack.tsx
-│   │       ├── HowItWorks.tsx
-│   │       ├── RoadmapTimeline.tsx
-│   │       ├── BridgeWidget.tsx
-│   │       └── StatusTracker.tsx
+│   ├── .env.example
 │   ├── lib/
-│   │   ├── wagmiConfig.ts
-│   │   ├── abi/                    # generated ABIs from contracts/out
-│   │   └── chains.ts               # sepolia + hskTestnet chain defs
-│   ├── public/
-│   ├── package.json
-│   └── .env.example                 # NEXT_PUBLIC contract addresses, RPC URLs, relayer API URL
-│
-├── docs/
-│   ├── ARCHITECTURE.md
-│   ├── TECH_STACK.md
-│   ├── SMART_CONTRACTS.md
-│   ├── DEPLOYMENT.md
-│   ├── ROADMAP.md
-│   ├── BUILD_PLAN.md
-│   └── DESIGN_SYSTEM.md
-│
-├── README.md
-└── .gitignore
+│   │   └── stellar.ts             # Stellar Testnet/Futurenet config, StrKey & stroop helpers
+│   └── app/
+│       ├── layout.tsx
+│       ├── providers.tsx          # Freighter + manual G... Stellar wallet provider
+│       ├── page.tsx               # Landing page
+│       ├── bridge/page.tsx        # Settlement UI
+│       ├── dashboard/page.tsx     # Live Stellar settlement history & filters
+│       └── components/            # Nav, Footer, BridgeWidget, ChainSelector, StatusTracker, LiveStatsBar
+├── .github/
+│   └── workflows/ci.yml           # Automated CI for contracts, relayer, and frontend
+├── docs/                          # Architecture, deployment, roadmap & specs
+├── CONTRIBUTING.md
+├── CODE_OF_CONDUCT.md
+├── SECURITY.md
+└── LICENSE
 ```
 
-## Why split it this way
+## Design Principles
 
-- **`contracts/`** is self-contained so Foundry tests run without needing Node installed, and gas snapshots (`forge snapshot`) stay clean.
-- **`relayer/`** is a long-running Node process (holds a private key, watches events, submits transactions) — it can't live as a Vercel serverless function, so it's deployed separately (Render/Railway). See `TECH_STACK.md`.
-- **`frontend/`** only ever talks to: (a) the user's wallet directly for the signature, and (b) the relayer's small API for status — it never touches the relayer's private key. It is one caller of `relayer/`'s API, not a privileged one — `scripts/agent-to-agent-demo.ts` calls the exact same `POST /pay` endpoint with no frontend involved at all, which is the point.
-- **`docs/`** is written so an AI coding agent (Claude Code or similar) can be pointed at a single file for a task and stay in scope — e.g. "read `docs/SMART_CONTRACTS.md` and implement `SourceVault.sol`" without pulling in frontend context it doesn't need.
-
-## Repo conventions
-
-- One PR/commit per component where possible (contracts vs relayer vs frontend) — keeps the AI agent's diffs reviewable under time pressure.
-- Contract addresses are never hardcoded in the frontend — always read from `.env.local` / `NEXT_PUBLIC_*` vars, updated once after each deploy (see `DEPLOYMENT.md`).
-- Every contract change → re-run `forge test` and `forge snapshot` before touching the frontend ABI.
+- **`contracts/`** is pure Rust (`#![no_std]`) so `cargo test` and `cargo clippy` run cleanly without Node.js.
+- **`relayer/`** uses zero-bloat Soroban JSON-RPC over `fetch` and dependency injection (`ApiRouterDeps`) so `npm test` runs offline in under a second.
+- **`frontend/`** connects natively to Stellar Freighter (with a manual `G...` Testnet public-key fallback) without heavy EVM wallet stacks.

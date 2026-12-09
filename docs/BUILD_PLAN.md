@@ -6,10 +6,10 @@ Tied to the actual event agenda so the team (and the AI coding agent) always kno
 
 Goal by 17:30: **contracts written, tested, and deployed to both testnets; relayer working end-to-end from the CLI (no UI needed yet).**
 
-- [ ] 14:30–14:45 — Confirm addresses/RPCs (Sepolia USDC, HSK testnet stablecoin or mock, faucets funded)
+- [ ] 14:30–14:45 — Confirm Stellar Testnet RPC (`https://soroban-testnet.stellar.org`), SEP-41 USDC contract ID, and Friendbot funding
 - [ ] 14:45–15:30 — `SourceVault.sol` (with explicit `recipient` param, separate from payer) + `DestPool.sol` written, `forge test` passing
 - [ ] 15:30–15:45 — `forge snapshot` baseline, `slither .` pass
-- [ ] 15:45–16:15 — Deploy both contracts to Sepolia + HSK testnet, fund `DestPool`
+- [ ] 15:45–16:15 — Deploy `source_vault` and `dest_pool` to Stellar Testnet, fund `dest_pool` via `add_liquidity`
 - [ ] 16:15–17:15 — Relayer skeleton: watch `PaymentRequested`, call router logic, call `release()` — test via a CLI script or curl, not UI
 - [ ] 17:15–17:30 — Confirm one full round trip works end-to-end from the terminal, with `recipient != payer`, so the agent-to-agent case is proven before you ever touch the frontend; commit; stop for the day
 
@@ -34,14 +34,14 @@ Goal by 13:30: **frontend live, wired to the working backend, full demo rehearse
 
 ## Scope cut list — if you're behind schedule, cut in this order
 
-1. LLM explainer text → fall back to a simple templated status string ("Bridged via HSK testnet · fee 0.5 USDC · 8s")
+1. LLM explainer text → fall back to a simple templated status string ("Settled via Stellar Soroban · fee 0.05 USDC · ~5s")
 2. Dashboard/history page → skip entirely, the bridge flow itself is the demo
-3. Multi-corridor comparison UI → hardcode the single Sepolia↔HSK corridor, mention multi-chain routing as roadmap
+3. Multi-corridor comparison UI → default to Stellar Testnet / Futurenet Soroban corridor, mention Mainnet expansion as roadmap
 4. Supabase / persistent history → skip, read events directly (see `TECH_STACK.md`)
 
 ## Never cut, even under time pressure
 
 - A real signed permit and a real on-chain deposit transaction (don't fake this with a mocked "pending" state)
-- A real `release()` transaction on HSK testnet with a real explorer link
+- A real `release()` transaction on Stellar Testnet with a Stellar Expert explorer link
 - The `recipient` field existing and actually being exercised with `recipient != payer` at least once — this is the whole difference between "a bridge" and "a payment rail," don't let it quietly become dead code that only ever gets called with `recipient = self`
 - The stated trust-model line in your pitch — an incomplete demo is forgivable, a hidden trust assumption discovered by a judge's question is not

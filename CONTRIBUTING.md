@@ -149,8 +149,6 @@ npm run build
 cd ..
 ```
 
-> **Important (`frontend/`):** `npm ci` runs `node scripts/install-x402-stubs.mjs` via `postinstall`. Do **not** pass `--ignore-scripts`, or `@coinbase/cdp-sdk` imports will fail to resolve `@x402/*`.
-
 ---
 
 ## 6. Environment Variables Reference
@@ -433,8 +431,6 @@ Before opening or updating a PR, verify every applicable item:
 | --- | --- | --- |
 | `cargo clippy` fails with `use of deprecated method Events::publish` | Soroban SDK v27 deprecates `env.events().publish(...)` in favor of `#[contractevent]` | Existing crates intentionally keep `#![allow(deprecated)]` to preserve indexed event tuple formats; do not remove it unless migrating event schemas and relayer indexers together. |
 | `cargo test` modifies files in `contracts/*/test_snapshots/` | Soroban SDK automatically updates ledger snapshots when storage keys or test sequences change | Review the snapshot diff to confirm expected storage/event changes, then stage and commit the updated snapshots. |
-| `frontend` build fails with `Cannot find module '@x402/...'` | `postinstall` script was skipped (e.g., `--ignore-scripts`) | Run `cd frontend && node scripts/install-x402-stubs.mjs` or re-run `npm ci`. |
-| `npm ci` in `frontend/` logs React 19 peer dependency warnings for `use-sync-external-store` | Transitive dependency (`valtio`) declares `react <= 18` peer range | Expected warning under React 19; safe to ignore as long as `npm run lint` and `npm run build` pass. |
 | `relayer` rejects `payer` or `recipient` with `400` | Address is not a 56-character Stellar StrKey (`G...` or `C...`) | Pass valid Stellar public keys or contract IDs (e.g., `G...` / `C...`), not `0x...` EVM addresses. |
 | Wallet connection fails in `/bridge` | Freighter extension not installed or `NEXT_PUBLIC_RELAYER_API_URL` is unset | Install Freighter or paste a Stellar Testnet `G...` public key in the Connect Stellar popover, and verify `frontend/.env.local`. |
 
