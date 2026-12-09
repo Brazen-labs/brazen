@@ -1,8 +1,15 @@
 #![no_std]
+#![allow(deprecated)]
 
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, symbol_short, token, Address, BytesN, Env,
 };
+
+const DAY_IN_LEDGERS: u32 = 17_280;
+const INSTANCE_BUMP_AMOUNT: u32 = 30 * DAY_IN_LEDGERS;
+const INSTANCE_LIFETIME_THRESHOLD: u32 = INSTANCE_BUMP_AMOUNT - DAY_IN_LEDGERS;
+const PERSISTENT_BUMP_AMOUNT: u32 = 90 * DAY_IN_LEDGERS;
+const PERSISTENT_LIFETIME_THRESHOLD: u32 = PERSISTENT_BUMP_AMOUNT - (7 * DAY_IN_LEDGERS);
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -16,6 +23,8 @@ pub enum Error {
     InsufficientLiquidity = 6,
     ZeroAmount = 7,
     FeeTooHigh = 8,
+    AlreadyProcessed = 9,
+    MathOverflow = 10,
 }
 
 #[contracttype]
@@ -26,10 +35,20 @@ enum DataKey {
     Owner,
     FeeBps,
     Paused,
+    AccumulatedFees,
+    TotalReleased,
+    ReleaseCount,
+    ProcessedRef(BytesN<32>),
 }
 
 #[contract]
 pub struct DestPool;
+
+fn extend_instance(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+}
 
 #[contractimpl]
 impl DestPool {
@@ -53,11 +72,41 @@ impl DestPool {
         env.storage().instance().set(&DataKey::Owner, &owner);
         env.storage().instance().set(&DataKey::FeeBps, &fee_bps);
         env.storage().instance().set(&DataKey::Paused, &false);
+        env.storage().instance().set(&DataKey::AccumulatedFees, &0i128);
+        env.storage().instance().set(&DataKey::TotalReleased, &0i128);
+        env.storage().instance().set(&DataKey::ReleaseCount, &0u64);
+        extend_instance(&env);
 
         Ok(())
     }
 
+    /// Liquidity provider deposits tokens into the destination pool.
+    pub fn add_liquidity(env: Env, provider: Address, amount: i128) -> Result<i128, Error> {
+        provider.require_auth();
+
+        if amount <= 0 {
+            return Err(Error::ZeroAmount);
+        }
+
+        let token: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Token)
+            .ok_or(Error::NotInitialized)?;
+        let client = token::Client::new(&env, &token);
+        client.transfer(&provider, env.current_contract_address(), &amount);
+
+        extend_instance(&env);
+
+        let new_balance = client.balance(&env.current_contract_address());
+        env.events()
+            .publish((symbol_short!("liq_add"), provider), (amount, new_balance));
+
+        Ok(new_balance)
+    }
+
     /// Relayer calls release to pay out funds on destination chain to recipient minus fee.
+    /// Enforces replay protection on `source_ref` so each cross-chain deposit settles at most once.
     pub fn release(
         env: Env,
         recipient: Address,
@@ -84,13 +133,21 @@ impl DestPool {
             return Err(Error::ZeroAmount);
         }
 
+        let ref_key = DataKey::ProcessedRef(source_ref.clone());
+        if env.storage().persistent().has(&ref_key) {
+            return Err(Error::AlreadyProcessed);
+        }
+
         let fee_bps: u32 = env
             .storage()
             .instance()
             .get(&DataKey::FeeBps)
             .unwrap_or(0);
-        let fee = (amount * fee_bps as i128) / 10_000;
-        let payout = amount - fee;
+        let fee = amount
+            .checked_mul(fee_bps as i128)
+            .ok_or(Error::MathOverflow)?
+            / 10_000;
+        let payout = amount.checked_sub(fee).ok_or(Error::MathOverflow)?;
 
         let token: Address = env
             .storage()
@@ -104,12 +161,53 @@ impl DestPool {
             return Err(Error::InsufficientLiquidity);
         }
 
+        // Mark source_ref processed before external transfer (CEI pattern)
+        env.storage().persistent().set(&ref_key, &true);
+        env.storage().persistent().extend_ttl(
+            &ref_key,
+            PERSISTENT_LIFETIME_THRESHOLD,
+            PERSISTENT_BUMP_AMOUNT,
+        );
+
+        let acc_fees: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::AccumulatedFees)
+            .unwrap_or(0);
+        let new_fees = acc_fees.checked_add(fee).ok_or(Error::MathOverflow)?;
+        env.storage()
+            .instance()
+            .set(&DataKey::AccumulatedFees, &new_fees);
+
+        let total_released: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::TotalReleased)
+            .unwrap_or(0);
+        let new_total = total_released
+            .checked_add(payout)
+            .ok_or(Error::MathOverflow)?;
+        env.storage()
+            .instance()
+            .set(&DataKey::TotalReleased, &new_total);
+
+        let release_count: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::ReleaseCount)
+            .unwrap_or(0);
+        let new_count = release_count.checked_add(1).ok_or(Error::MathOverflow)?;
+        env.storage()
+            .instance()
+            .set(&DataKey::ReleaseCount, &new_count);
+        extend_instance(&env);
+
         // Payout to recipient
         client.transfer(&env.current_contract_address(), &recipient, &payout);
 
         // Emit Released event
         env.events().publish(
-            (symbol_short!("released"), recipient.clone()),
+            (symbol_short!("released"), recipient),
             (payout, fee, source_ref),
         );
 
@@ -125,7 +223,50 @@ impl DestPool {
             .ok_or(Error::NotInitialized)?;
         owner.require_auth();
 
-        env.storage().instance().set(&DataKey::Relayer, &new_relayer);
+        env.storage()
+            .instance()
+            .set(&DataKey::Relayer, &new_relayer);
+        extend_instance(&env);
+        env.events()
+            .publish((symbol_short!("relayer"), owner), new_relayer);
+        Ok(())
+    }
+
+    /// Owner updates the protocol fee in basis points (0..=10000).
+    pub fn set_fee_bps(env: Env, new_fee_bps: u32) -> Result<(), Error> {
+        let owner: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Owner)
+            .ok_or(Error::NotInitialized)?;
+        owner.require_auth();
+
+        if new_fee_bps > 10_000 {
+            return Err(Error::FeeTooHigh);
+        }
+
+        env.storage()
+            .instance()
+            .set(&DataKey::FeeBps, &new_fee_bps);
+        extend_instance(&env);
+        env.events()
+            .publish((symbol_short!("fee_set"), owner), new_fee_bps);
+        Ok(())
+    }
+
+    /// Owner transfers ownership to a new address.
+    pub fn transfer_ownership(env: Env, new_owner: Address) -> Result<(), Error> {
+        let owner: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Owner)
+            .ok_or(Error::NotInitialized)?;
+        owner.require_auth();
+
+        env.storage().instance().set(&DataKey::Owner, &new_owner);
+        extend_instance(&env);
+        env.events()
+            .publish((symbol_short!("own_set"), owner), new_owner);
         Ok(())
     }
 
@@ -139,6 +280,7 @@ impl DestPool {
         owner.require_auth();
 
         env.storage().instance().set(&DataKey::Paused, &true);
+        extend_instance(&env);
         Ok(())
     }
 
@@ -152,6 +294,7 @@ impl DestPool {
         owner.require_auth();
 
         env.storage().instance().set(&DataKey::Paused, &false);
+        extend_instance(&env);
         Ok(())
     }
 
@@ -180,8 +323,31 @@ impl DestPool {
             return Err(Error::InsufficientLiquidity);
         }
 
+        let acc_fees: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::AccumulatedFees)
+            .unwrap_or(0);
+        let remaining_fees = if amount >= acc_fees {
+            0
+        } else {
+            acc_fees - amount
+        };
+        env.storage()
+            .instance()
+            .set(&DataKey::AccumulatedFees, &remaining_fees);
+        extend_instance(&env);
+
         client.transfer(&env.current_contract_address(), &to, &amount);
+        env.events()
+            .publish((symbol_short!("withdraw"), to), amount);
         Ok(())
+    }
+
+    pub fn is_processed(env: Env, source_ref: BytesN<32>) -> bool {
+        env.storage()
+            .persistent()
+            .has(&DataKey::ProcessedRef(source_ref))
     }
 
     pub fn get_balance(env: Env) -> Result<i128, Error> {
@@ -192,6 +358,27 @@ impl DestPool {
             .ok_or(Error::NotInitialized)?;
         let client = token::Client::new(&env, &token);
         Ok(client.balance(&env.current_contract_address()))
+    }
+
+    pub fn get_accumulated_fees(env: Env) -> Result<i128, Error> {
+        env.storage()
+            .instance()
+            .get(&DataKey::AccumulatedFees)
+            .ok_or(Error::NotInitialized)
+    }
+
+    pub fn get_total_released(env: Env) -> Result<i128, Error> {
+        env.storage()
+            .instance()
+            .get(&DataKey::TotalReleased)
+            .ok_or(Error::NotInitialized)
+    }
+
+    pub fn get_release_count(env: Env) -> Result<u64, Error> {
+        env.storage()
+            .instance()
+            .get(&DataKey::ReleaseCount)
+            .ok_or(Error::NotInitialized)
     }
 
     pub fn is_paused(env: Env) -> Result<bool, Error> {
@@ -235,40 +422,80 @@ mod test {
     use super::*;
     use soroban_sdk::{testutils::Address as _, BytesN, Env};
 
+    fn setup_pool(
+        env: &Env,
+        fee_bps: u32,
+    ) -> (
+        DestPoolClient<'_>,
+        Address,
+        token::Client<'_>,
+        token::StellarAssetClient<'_>,
+        Address,
+        Address,
+    ) {
+        let contract_id = env.register(DestPool, ());
+        let client = DestPoolClient::new(env, &contract_id);
+
+        let admin = Address::generate(env);
+        let token_contract = env.register_stellar_asset_contract_v2(admin);
+        let token_client = token::Client::new(env, &token_contract.address());
+        let token_admin = token::StellarAssetClient::new(env, &token_contract.address());
+
+        let relayer = Address::generate(env);
+        let owner = Address::generate(env);
+
+        client.initialize(&token_contract.address(), &relayer, &owner, &fee_bps);
+        (client, contract_id, token_client, token_admin, relayer, owner)
+    }
+
     #[test]
     fn test_initialize_and_release() {
         let env = Env::default();
         env.mock_all_auths();
 
-        let contract_id = env.register(DestPool, ());
-        let client = DestPoolClient::new(&env, &contract_id);
-
-        let admin = Address::generate(&env);
-        let token_contract = env.register_stellar_asset_contract_v2(admin.clone());
-        let token_client = token::Client::new(&env, &token_contract.address());
-        let token_admin = token::StellarAssetClient::new(&env, &token_contract.address());
-
-        let relayer = Address::generate(&env);
-        let owner = Address::generate(&env);
+        let (client, contract_id, token_client, token_admin, _relayer, _owner) =
+            setup_pool(&env, 50);
         let recipient = Address::generate(&env);
 
-        // 50 bps = 0.5% fee
-        client.initialize(&token_contract.address(), &relayer, &owner, &50);
+        token_admin.mint(&contract_id, &10_000);
 
-        // Fund destination pool with 10,000 tokens
-        token_admin.mint(&contract_id, &10000);
-
-        assert_eq!(client.get_balance(), 10000);
-        assert_eq!(client.is_paused(), false);
+        assert_eq!(client.get_balance(), 10_000);
+        assert!(!client.is_paused());
         assert_eq!(client.get_fee_bps(), 50);
+        assert_eq!(client.get_accumulated_fees(), 0);
+        assert_eq!(client.get_total_released(), 0);
+        assert_eq!(client.get_release_count(), 0);
 
         let source_ref = BytesN::from_array(&env, &[1u8; 32]);
-        let payout = client.release(&recipient, &1000, &source_ref);
+        assert!(!client.is_processed(&source_ref));
 
-        // 1000 * 50 / 10000 = 5 fee -> 995 payout
+        let payout = client.release(&recipient, &1_000, &source_ref);
+
         assert_eq!(payout, 995);
         assert_eq!(token_client.balance(&recipient), 995);
-        assert_eq!(client.get_balance(), 9005);
+        assert_eq!(client.get_balance(), 9_005);
+        assert_eq!(client.get_accumulated_fees(), 5);
+        assert_eq!(client.get_total_released(), 995);
+        assert_eq!(client.get_release_count(), 1);
+        assert!(client.is_processed(&source_ref));
+    }
+
+    #[test]
+    fn test_replay_protection_blocks_duplicate_source_ref() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (client, contract_id, _token_client, token_admin, _relayer, _owner) =
+            setup_pool(&env, 50);
+        let recipient = Address::generate(&env);
+        token_admin.mint(&contract_id, &10_000);
+
+        let source_ref = BytesN::from_array(&env, &[7u8; 32]);
+        let payout = client.release(&recipient, &1_000, &source_ref);
+        assert_eq!(payout, 995);
+
+        let replay = client.try_release(&recipient, &1_000, &source_ref);
+        assert_eq!(replay, Err(Ok(Error::AlreadyProcessed)));
     }
 
     #[test]
@@ -276,54 +503,92 @@ mod test {
         let env = Env::default();
         env.mock_all_auths();
 
-        let contract_id = env.register(DestPool, ());
-        let client = DestPoolClient::new(&env, &contract_id);
-
-        let admin = Address::generate(&env);
-        let token_contract = env.register_stellar_asset_contract_v2(admin.clone());
-        let token_admin = token::StellarAssetClient::new(&env, &token_contract.address());
-
-        let relayer = Address::generate(&env);
-        let owner = Address::generate(&env);
+        let (client, contract_id, _token_client, token_admin, _relayer, _owner) =
+            setup_pool(&env, 50);
         let recipient = Address::generate(&env);
-
-        client.initialize(&token_contract.address(), &relayer, &owner, &50);
-        token_admin.mint(&contract_id, &10000);
+        token_admin.mint(&contract_id, &10_000);
 
         client.pause();
-        assert_eq!(client.is_paused(), true);
+        assert!(client.is_paused());
 
-        let source_ref = BytesN::from_array(&env, &[1u8; 32]);
-        let res = client.try_release(&recipient, &1000, &source_ref);
+        let source_ref = BytesN::from_array(&env, &[2u8; 32]);
+        let res = client.try_release(&recipient, &1_000, &source_ref);
         assert_eq!(res, Err(Ok(Error::ContractPaused)));
 
         client.unpause();
-        assert_eq!(client.is_paused(), false);
-        let payout = client.release(&recipient, &1000, &source_ref);
+        assert!(!client.is_paused());
+        let payout = client.release(&recipient, &1_000, &source_ref);
         assert_eq!(payout, 995);
     }
 
     #[test]
-    fn test_withdraw_fees() {
+    fn test_add_liquidity_and_insufficient_liquidity() {
         let env = Env::default();
         env.mock_all_auths();
 
-        let contract_id = env.register(DestPool, ());
-        let client = DestPoolClient::new(&env, &contract_id);
+        let (client, _contract_id, token_client, token_admin, _relayer, _owner) =
+            setup_pool(&env, 50);
+        let lp = Address::generate(&env);
+        let recipient = Address::generate(&env);
 
-        let admin = Address::generate(&env);
-        let token_contract = env.register_stellar_asset_contract_v2(admin.clone());
-        let token_client = token::Client::new(&env, &token_contract.address());
-        let token_admin = token::StellarAssetClient::new(&env, &token_contract.address());
+        token_admin.mint(&lp, &2_000);
+        let new_bal = client.add_liquidity(&lp, &1_500);
+        assert_eq!(new_bal, 1_500);
+        assert_eq!(token_client.balance(&lp), 500);
 
-        let relayer = Address::generate(&env);
-        let owner = Address::generate(&env);
+        let source_ref = BytesN::from_array(&env, &[3u8; 32]);
+        let too_much = client.try_release(&recipient, &5_000, &source_ref);
+        assert_eq!(too_much, Err(Ok(Error::InsufficientLiquidity)));
+        assert!(!client.is_processed(&source_ref));
+    }
 
-        client.initialize(&token_contract.address(), &relayer, &owner, &50);
-        token_admin.mint(&contract_id, &5000);
+    #[test]
+    fn test_set_fee_bps_relayer_and_ownership() {
+        let env = Env::default();
+        env.mock_all_auths();
 
-        client.withdraw_fees(&owner, &1000);
-        assert_eq!(token_client.balance(&owner), 1000);
-        assert_eq!(client.get_balance(), 4000);
+        let (client, _contract_id, _token_client, _token_admin, _relayer, _owner) =
+            setup_pool(&env, 50);
+
+        client.set_fee_bps(&100);
+        assert_eq!(client.get_fee_bps(), 100);
+        assert_eq!(client.try_set_fee_bps(&10_001), Err(Ok(Error::FeeTooHigh)));
+
+        let next_relayer = Address::generate(&env);
+        client.set_relayer(&next_relayer);
+        assert_eq!(client.get_relayer(), next_relayer);
+
+        let next_owner = Address::generate(&env);
+        client.transfer_ownership(&next_owner);
+        assert_eq!(client.get_owner(), next_owner);
+    }
+
+    #[test]
+    fn test_withdraw_fees_and_validation() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (client, contract_id, token_client, token_admin, _relayer, owner) =
+            setup_pool(&env, 50);
+        let recipient = Address::generate(&env);
+
+        token_admin.mint(&contract_id, &5_000);
+        let source_ref = BytesN::from_array(&env, &[9u8; 32]);
+        client.release(&recipient, &2_000, &source_ref);
+        assert_eq!(client.get_accumulated_fees(), 10);
+
+        client.withdraw_fees(&owner, &1_000);
+        assert_eq!(token_client.balance(&owner), 1_000);
+        assert_eq!(client.get_balance(), 2_010);
+        assert_eq!(client.get_accumulated_fees(), 0);
+
+        assert_eq!(
+            client.try_withdraw_fees(&owner, &0),
+            Err(Ok(Error::ZeroAmount))
+        );
+        assert_eq!(
+            client.try_release(&recipient, &0, &BytesN::from_array(&env, &[10u8; 32])),
+            Err(Ok(Error::ZeroAmount))
+        );
     }
 }
