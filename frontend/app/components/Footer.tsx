@@ -21,26 +21,31 @@ export default function Footer() {
               <Link href="/" className="hover:text-accent transition-colors">
                 Home
               </Link>
-              <Link href="#how-it-works" className="hover:text-accent transition-colors">
+              <Link href="/#how-it-works" className="hover:text-accent transition-colors">
                 How it Works
               </Link>
-              <Link href="#roadmap" className="hover:text-accent transition-colors">
+              <Link href="/#roadmap" className="hover:text-accent transition-colors">
                 Roadmap
               </Link>
-              <Link href="#faq" className="hover:text-accent transition-colors">
+              <Link href="/#faq" className="hover:text-accent transition-colors">
                 FAQ
               </Link>
-              <Link href="/docs" className="hover:text-accent transition-colors">
-                Docs
+              <Link href="/dashboard" className="hover:text-accent transition-colors">
+                Dashboard
               </Link>
             </div>
 
             <div className="flex items-center gap-4 text-base font-medium text-body">
-              <Link href="#" className="hover:text-accent transition-colors">
+              <a
+                href="https://github.com/Brazen-labs/brazen"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-accent transition-colors"
+              >
                 GitHub
-              </Link>
-              <Link href="#" className="hover:text-accent transition-colors">
-                Twitter/X
+              </a>
+              <Link href="/bridge" className="hover:text-accent transition-colors">
+                Settle
               </Link>
             </div>
           </div>
