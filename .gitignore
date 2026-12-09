@@ -3,5 +3,8 @@
 !.env.example
 !.env.mainnet.example
 node_modules/
+contracts/target/
+relayer/dist/
+frontend/.next/
 .DS_Store
 *.log
