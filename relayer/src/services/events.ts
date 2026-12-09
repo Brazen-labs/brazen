@@ -1,97 +1,90 @@
-import type { PublicClient } from "viem";
-import sourceVaultAbi from "../abi/SourceVault.json" with { type: "json" };
-import destPoolAbi from "../abi/DestPool.json" with { type: "json" };
-import { sepoliaPublicClient } from "../chains/sepolia.js";
-import { baseSepoliaPublicClient } from "../chains/baseSepolia.js";
-import { hskPublicClient } from "../chains/hsk.js";
+import {
+  getDestPoolContractId,
+  getLatestLedger,
+  getSorobanContractEvents,
+  getSourceVaultContractId,
+  STELLAR_FUTURENET_CHAIN_ID,
+  STELLAR_TESTNET_CHAIN_ID,
+  type SorobanContractEvent,
+} from "../chains/stellar.js";
 
-function requireEnv(name: string): string {
-  const value = process.env[name];
-  if (!value) throw new Error(`Missing env var: ${name}`);
-  return value;
+const POLL_INTERVAL_MS = 6000;
+
+export interface SorobanWatchedEvent {
+  chainId: number;
+  contractId: string;
+  ledger: number;
+  txHash: string;
+  topic: string[];
+  value: string;
 }
 
-export interface PaymentRequestedEvent {
-  payer: `0x${string}`;
-  recipient: `0x${string}`;
-  amount: bigint;
-  destChainId: bigint;
-  nonce: bigint;
-  blockNumber: bigint;
-  transactionHash: `0x${string}`;
-}
-
-function watchPaymentRequestedOn(
-  publicClient: PublicClient<any, any>,
-  sourceVaultAddress: `0x${string}`,
-  onEvent: (event: PaymentRequestedEvent) => void,
+function watchContractEvents(
+  chainId: number,
+  contractId: string,
+  onEvent: (event: SorobanWatchedEvent) => void,
 ): () => void {
-  return publicClient.watchContractEvent({
-    address: sourceVaultAddress,
-    abi: sourceVaultAbi,
-    eventName: "PaymentRequested",
-    onLogs: (logs) => {
-      for (const log of logs) {
-        const { args, blockNumber, transactionHash } = log as unknown as {
-          args: { payer: `0x${string}`; recipient: `0x${string}`; amount: bigint; destChainId: bigint; nonce: bigint };
-          blockNumber: bigint;
-          transactionHash: `0x${string}`;
-        };
+  if (!contractId) {
+    return () => {};
+  }
+
+  let stopped = false;
+  let cursorLedger: number | null = null;
+  const seenIds = new Set<string>();
+
+  const poll = async () => {
+    if (stopped) return;
+    try {
+      if (cursorLedger === null) {
+        const latest = await getLatestLedger(chainId);
+        cursorLedger = Math.max(1, latest.sequence - 20);
+      }
+
+      const res = await getSorobanContractEvents(chainId, contractId, cursorLedger);
+      for (const ev of res.events as SorobanContractEvent[]) {
+        if (seenIds.has(ev.id)) continue;
+        seenIds.add(ev.id);
         onEvent({
-          payer: args.payer,
-          recipient: args.recipient,
-          amount: args.amount,
-          destChainId: args.destChainId,
-          nonce: args.nonce,
-          blockNumber,
-          transactionHash,
+          chainId,
+          contractId: ev.contractId,
+          ledger: ev.ledger,
+          txHash: ev.txHash,
+          topic: ev.topic,
+          value: ev.value,
         });
       }
-    },
-  });
-}
-
-export function watchPaymentRequested(onEvent: (event: PaymentRequestedEvent) => void): () => void {
-  const sourceVaultAddress = requireEnv("SOURCE_VAULT_ADDRESS") as `0x${string}`;
-  return watchPaymentRequestedOn(sepoliaPublicClient, sourceVaultAddress, onEvent);
-}
-
-export function watchBaseSepoliaPaymentRequested(onEvent: (event: PaymentRequestedEvent) => void): () => void {
-  const sourceVaultAddress = requireEnv("BASE_SEPOLIA_SOURCE_VAULT_ADDRESS") as `0x${string}`;
-  return watchPaymentRequestedOn(baseSepoliaPublicClient, sourceVaultAddress, onEvent);
-}
-
-export interface ReleasedEvent {
-  recipient: `0x${string}`;
-  amount: bigint;
-  fee: bigint;
-  sourceRef: `0x${string}`;
-  blockNumber: bigint;
-  transactionHash: `0x${string}`;
-}
-
-export function watchReleased(onEvent: (event: ReleasedEvent) => void): () => void {
-  const destPoolAddress = requireEnv("DEST_POOL_ADDRESS") as `0x${string}`;
-  return hskPublicClient.watchContractEvent({
-    address: destPoolAddress,
-    abi: destPoolAbi,
-    eventName: "Released",
-    onLogs: (logs) => {
-      for (const log of logs) {
-        const { args, blockNumber, transactionHash } = log as unknown as {
-          args: { recipient: `0x${string}`; amount: bigint; fee: bigint; sourceRef: `0x${string}` };
-          blockNumber: bigint;
-          transactionHash: `0x${string}`;
-        };
-        onEvent({
-          recipient: args.recipient,
-          amount: args.amount,
-          fee: args.fee,
-          sourceRef: args.sourceRef,
-          blockNumber,
-          transactionHash,
-        });
+      if (res.latestLedger >= cursorLedger) {
+        cursorLedger = res.latestLedger;
       }
-    },
-  });
+    } catch {
+      // Transient Soroban RPC errors are retried on the next poll interval.
+    }
+  };
+
+  void poll();
+  const interval = setInterval(() => {
+    void poll();
+  }, POLL_INTERVAL_MS);
+
+  return () => {
+    stopped = true;
+    clearInterval(interval);
+  };
+}
+
+export function watchStellarTestnetDeposits(onEvent: (event: SorobanWatchedEvent) => void): () => void {
+  return watchContractEvents(STELLAR_TESTNET_CHAIN_ID, getSourceVaultContractId(STELLAR_TESTNET_CHAIN_ID), onEvent);
+}
+
+export function watchStellarFuturenetDeposits(onEvent: (event: SorobanWatchedEvent) => void): () => void {
+  return watchContractEvents(
+    STELLAR_FUTURENET_CHAIN_ID,
+    getSourceVaultContractId(STELLAR_FUTURENET_CHAIN_ID),
+    onEvent,
+  );
+}
+
+export function watchStellarDestPoolReleases(onEvent: (event: SorobanWatchedEvent) => void): () => void {
+  const destChainId = Number(process.env.DEST_CHAIN_ID ?? STELLAR_TESTNET_CHAIN_ID);
+  return watchContractEvents(destChainId, getDestPoolContractId(), onEvent);
 }

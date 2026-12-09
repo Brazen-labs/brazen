@@ -1,7 +1,12 @@
 import "dotenv/config";
 import express from "express";
 import { createApiRouter, SUPPORTED_SOURCE_CHAIN_IDS } from "./api/routes.js";
-import { watchPaymentRequested, watchBaseSepoliaPaymentRequested, watchReleased } from "./services/events.js";
+import { DEST_CHAIN_ID } from "./agent/router.js";
+import {
+  watchStellarDestPoolReleases,
+  watchStellarFuturenetDeposits,
+  watchStellarTestnetDeposits,
+} from "./services/events.js";
 
 const startedAt = Date.now();
 const app = express();
@@ -21,9 +26,10 @@ app.use((req, res, next) => {
 app.get("/health", (_req, res) => {
   res.json({
     status: "ok",
+    network: "stellar",
     uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
     supportedSourceChains: SUPPORTED_SOURCE_CHAIN_IDS,
-    destChainId: 133,
+    destChainId: DEST_CHAIN_ID,
   });
 });
 
@@ -32,23 +38,23 @@ app.use(createApiRouter());
 const port = Number(process.env.PORT ?? 3001);
 
 app.listen(port, () => {
-  console.log(`Brazen relayer listening on port ${port}`);
+  console.log(`Brazen Stellar relayer listening on port ${port}`);
 
-  watchPaymentRequested((event) => {
+  watchStellarTestnetDeposits((event) => {
     console.log(
-      `[event] PaymentRequested (Sepolia) payer=${event.payer} recipient=${event.recipient} amount=${event.amount} destChainId=${event.destChainId} tx=${event.transactionHash}`,
+      `[soroban:testnet] source_vault event contract=${event.contractId} ledger=${event.ledger} tx=${event.txHash}`,
     );
   });
 
-  watchBaseSepoliaPaymentRequested((event) => {
+  watchStellarFuturenetDeposits((event) => {
     console.log(
-      `[event] PaymentRequested (Base Sepolia) payer=${event.payer} recipient=${event.recipient} amount=${event.amount} destChainId=${event.destChainId} tx=${event.transactionHash}`,
+      `[soroban:futurenet] source_vault event contract=${event.contractId} ledger=${event.ledger} tx=${event.txHash}`,
     );
   });
 
-  watchReleased((event) => {
+  watchStellarDestPoolReleases((event) => {
     console.log(
-      `[event] Released recipient=${event.recipient} amount=${event.amount} fee=${event.fee} sourceRef=${event.sourceRef} tx=${event.transactionHash}`,
+      `[soroban:dest] dest_pool event contract=${event.contractId} ledger=${event.ledger} tx=${event.txHash}`,
     );
   });
 });

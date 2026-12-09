@@ -1,22 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
-import { isAddress } from "viem";
+import {
+  isStellarAddress,
+  STELLAR_FUTURENET_CHAIN_ID,
+  STELLAR_TESTNET_CHAIN_ID,
+} from "../chains/stellar.js";
 import { decideRoute, type PaymentRequest, type RouteDecision } from "../agent/router.js";
 import { explainRouteDecision } from "../agent/explain.js";
-import {
-  submitDepositWithAuthorization,
-  submitDeposit,
-  submitRelease,
-} from "../services/relay.js";
-
-export interface PaymentAuthorization {
-  validAfter: string;
-  validBefore: string;
-  nonce: string;
-  v: number;
-  r: string;
-  s: string;
-}
+import { submitDeposit, submitRelease } from "../services/relay.js";
 
 export interface PayRequestBody {
   fromChainId: number;
@@ -24,15 +15,15 @@ export interface PayRequestBody {
   payer: string;
   recipient: string;
   amount: string;
-  authorization?: PaymentAuthorization;
+  signedXdr?: string;
 }
 
 export type PaymentStatus =
   | {
       id: string;
       state: "pending_deposit";
-      payer: `0x${string}`;
-      recipient: `0x${string}`;
+      payer: string;
+      recipient: string;
       amount: string;
       fromChainId: number;
       toChainId: number;
@@ -41,32 +32,32 @@ export type PaymentStatus =
   | {
       id: string;
       state: "deposit_confirmed";
-      payer: `0x${string}`;
-      recipient: `0x${string}`;
+      payer: string;
+      recipient: string;
       amount: string;
       fromChainId: number;
       toChainId: number;
       createdAt: number;
-      sepoliaTxHash: `0x${string}`;
+      sourceTxHash: string;
     }
   | {
       id: string;
       state: "released";
-      payer: `0x${string}`;
-      recipient: `0x${string}`;
+      payer: string;
+      recipient: string;
       amount: string;
       fromChainId: number;
       toChainId: number;
       createdAt: number;
-      sepoliaTxHash: `0x${string}`;
-      hskTxHash: `0x${string}`;
+      sourceTxHash: string;
+      destTxHash: string;
       explanation: string;
     }
   | {
       id: string;
       state: "failed";
-      payer: `0x${string}`;
-      recipient: `0x${string}`;
+      payer: string;
+      recipient: string;
       amount: string;
       fromChainId: number;
       toChainId: number;
@@ -85,7 +76,10 @@ interface IdempotencyRecord {
   decision: RouteDecision;
 }
 
-export const SUPPORTED_SOURCE_CHAIN_IDS = [11155111, 84532];
+export const SUPPORTED_SOURCE_CHAIN_IDS = [
+  STELLAR_TESTNET_CHAIN_ID,
+  STELLAR_FUTURENET_CHAIN_ID,
+];
 const MAX_STORED_PAYMENTS = 1000;
 
 export function toJsonSafe(value: unknown): unknown {
@@ -104,8 +98,8 @@ export function payloadFingerprint(body: PayRequestBody): string {
   const canonical = [
     body.fromChainId,
     body.toChainId,
-    body.payer.toLowerCase(),
-    body.recipient.toLowerCase(),
+    body.payer.trim(),
+    body.recipient.trim(),
     body.amount,
   ].join(":");
   return createHash("sha256").update(canonical).digest("hex");
@@ -114,26 +108,20 @@ export function payloadFingerprint(body: PayRequestBody): string {
 export function validatePayRequest(body: Partial<PayRequestBody>): string | null {
   if (typeof body.fromChainId !== "number") return "fromChainId is required and must be a number";
   if (!SUPPORTED_SOURCE_CHAIN_IDS.includes(body.fromChainId)) {
-    return "fromChainId must be one of: 11155111 (Sepolia), 84532 (Base Sepolia)";
+    return "fromChainId must be one of: 1001 (Stellar Testnet), 1002 (Stellar Futurenet)";
   }
   if (typeof body.toChainId !== "number") return "toChainId is required and must be a number";
-  if (typeof body.payer !== "string" || !isAddress(body.payer)) return "payer must be a valid address";
-  if (typeof body.recipient !== "string" || !isAddress(body.recipient)) return "recipient must be a valid address";
-  if (typeof body.amount !== "string" || !isPositiveBigint(body.amount)) {
-    return "amount must be a stringified positive integer";
+  if (typeof body.payer !== "string" || !isStellarAddress(body.payer)) {
+    return "payer must be a valid Stellar address (G... or C...)";
   }
-  if (body.authorization) {
-    const auth = body.authorization;
-    if (
-      typeof auth.validAfter !== "string" ||
-      typeof auth.validBefore !== "string" ||
-      typeof auth.nonce !== "string" ||
-      typeof auth.v !== "number" ||
-      typeof auth.r !== "string" ||
-      typeof auth.s !== "string"
-    ) {
-      return "authorization is malformed";
-    }
+  if (typeof body.recipient !== "string" || !isStellarAddress(body.recipient)) {
+    return "recipient must be a valid Stellar address (G... or C...)";
+  }
+  if (typeof body.amount !== "string" || !isPositiveBigint(body.amount)) {
+    return "amount must be a stringified positive integer (stroops)";
+  }
+  if (body.signedXdr !== undefined && (typeof body.signedXdr !== "string" || body.signedXdr.trim().length === 0)) {
+    return "signedXdr must be a non-empty base64 XDR string when provided";
   }
   return null;
 }
@@ -157,34 +145,30 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
     body: PayRequestBody,
     decision: RouteDecision,
   ): Promise<void> {
-    const payer = body.payer as `0x${string}`;
-    const recipient = body.recipient as `0x${string}`;
     const amount = BigInt(body.amount);
     const destChainId = BigInt(body.toChainId);
 
     try {
-      const { txHash: sepoliaTxHash } = body.authorization
-        ? await submitDepositWithAuthorization({
-            payer,
-            recipient,
-            amount,
-            destChainId,
-            validAfter: BigInt(body.authorization.validAfter),
-            validBefore: BigInt(body.authorization.validBefore),
-            nonce: body.authorization.nonce as `0x${string}`,
-            v: body.authorization.v,
-            r: body.authorization.r as `0x${string}`,
-            s: body.authorization.s as `0x${string}`,
-            fromChainId: body.fromChainId,
-          })
-        : await submitDeposit({ payer, recipient, amount, destChainId, fromChainId: body.fromChainId });
+      const { txHash: sourceTxHash } = await submitDeposit({
+        payer: body.payer,
+        recipient: body.recipient,
+        amount,
+        destChainId,
+        fromChainId: body.fromChainId,
+        signedXdr: body.signedXdr,
+      });
 
       const current = paymentStatuses.get(id);
       if (current) {
-        paymentStatuses.set(id, { ...current, state: "deposit_confirmed", sepoliaTxHash });
+        paymentStatuses.set(id, { ...current, state: "deposit_confirmed", sourceTxHash });
       }
 
-      const { txHash: hskTxHash } = await submitRelease(recipient, amount, sepoliaTxHash);
+      const { txHash: destTxHash } = await submitRelease(
+        body.recipient,
+        amount,
+        sourceTxHash,
+        body.toChainId,
+      );
       const explanation = await explainRouteDecision(decision);
 
       const afterDeposit = paymentStatuses.get(id);
@@ -192,8 +176,8 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
         paymentStatuses.set(id, {
           ...afterDeposit,
           state: "released",
-          sepoliaTxHash,
-          hskTxHash,
+          sourceTxHash,
+          destTxHash,
           explanation,
         });
       }
@@ -219,8 +203,8 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
     void (async () => {
       try {
         const decision = await routeDecider({
-          payer: payload.payer as `0x${string}`,
-          recipient: payload.recipient as `0x${string}`,
+          payer: payload.payer,
+          recipient: payload.recipient,
           amount: BigInt(payload.amount),
           fromChainId: payload.fromChainId,
           toChainId: payload.toChainId,
@@ -267,8 +251,8 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
     void (async () => {
       try {
         const decision = await routeDecider({
-          payer: payload.payer as `0x${string}`,
-          recipient: payload.recipient as `0x${string}`,
+          payer: payload.payer,
+          recipient: payload.recipient,
           amount: BigInt(payload.amount),
           fromChainId: payload.fromChainId,
           toChainId: payload.toChainId,
@@ -283,8 +267,8 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
         recordPayment({
           id,
           state: "pending_deposit",
-          payer: payload.payer as `0x${string}`,
-          recipient: payload.recipient as `0x${string}`,
+          payer: payload.payer,
+          recipient: payload.recipient,
           amount: payload.amount,
           fromChainId: payload.fromChainId,
           toChainId: payload.toChainId,
@@ -305,16 +289,15 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
   });
 
   router.get("/payments", (req: Request, res: Response) => {
-    const payerFilter = typeof req.query.payer === "string" ? req.query.payer.toLowerCase() : null;
-    const recipientFilter =
-      typeof req.query.recipient === "string" ? req.query.recipient.toLowerCase() : null;
+    const payerFilter = typeof req.query.payer === "string" ? req.query.payer.trim() : null;
+    const recipientFilter = typeof req.query.recipient === "string" ? req.query.recipient.trim() : null;
     const stateFilter = typeof req.query.state === "string" ? req.query.state : null;
     const rawLimit = Number(req.query.limit ?? 50);
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 100) : 50;
 
     let items = Array.from(paymentStatuses.values()).sort((a, b) => b.createdAt - a.createdAt);
-    if (payerFilter) items = items.filter((p) => p.payer.toLowerCase() === payerFilter);
-    if (recipientFilter) items = items.filter((p) => p.recipient.toLowerCase() === recipientFilter);
+    if (payerFilter) items = items.filter((p) => p.payer === payerFilter);
+    if (recipientFilter) items = items.filter((p) => p.recipient === recipientFilter);
     if (stateFilter) items = items.filter((p) => p.state === stateFilter);
 
     res.json(toJsonSafe({ data: items.slice(0, limit), total: items.length }));

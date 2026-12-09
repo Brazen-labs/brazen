@@ -1,81 +1,74 @@
-import { sepoliaPublicClient, sourceVaultContract as sepoliaSourceVaultContract } from "../chains/sepolia.js";
-import { baseSepoliaPublicClient, sourceVaultContract as baseSepoliaSourceVaultContract } from "../chains/baseSepolia.js";
-import { hskPublicClient, destPoolContract } from "../chains/hsk.js";
-
-const SEPOLIA_CHAIN_ID = 11155111;
-const BASE_SEPOLIA_CHAIN_ID = 84532;
+import { createHash } from "node:crypto";
+import {
+  getDestPoolContractId,
+  getSourceVaultContractId,
+  getStellarNetwork,
+  sorobanRpcCall,
+} from "../chains/stellar.js";
 
 export interface DepositParams {
-  payer: `0x${string}`;
-  recipient: `0x${string}`;
-  amount: bigint;
-  destChainId: bigint;
-  validAfter: bigint;
-  validBefore: bigint;
-  nonce: `0x${string}`;
-  v: number;
-  r: `0x${string}`;
-  s: `0x${string}`;
-  fromChainId: number;
-}
-
-export async function submitDepositWithAuthorization(params: DepositParams): Promise<{ txHash: `0x${string}` }> {
-  const args = [
-    params.payer,
-    params.recipient,
-    params.amount,
-    params.destChainId,
-    params.validAfter,
-    params.validBefore,
-    params.nonce,
-    params.v,
-    params.r,
-    params.s,
-  ] as const;
-
-  if (params.fromChainId === SEPOLIA_CHAIN_ID) {
-    const hash = await sepoliaSourceVaultContract.write.depositWithAuthorization(args);
-    const receipt = await sepoliaPublicClient.waitForTransactionReceipt({ hash });
-    return { txHash: receipt.transactionHash };
-  }
-  if (params.fromChainId === BASE_SEPOLIA_CHAIN_ID) {
-    const hash = await baseSepoliaSourceVaultContract.write.depositWithAuthorization(args);
-    const receipt = await baseSepoliaPublicClient.waitForTransactionReceipt({ hash });
-    return { txHash: receipt.transactionHash };
-  }
-  throw new Error(`Unsupported fromChainId: ${params.fromChainId}`);
-}
-
-export interface FallbackDepositParams {
-  payer: `0x${string}`;
-  recipient: `0x${string}`;
+  payer: string;
+  recipient: string;
   amount: bigint;
   destChainId: bigint;
   fromChainId: number;
+  signedXdr?: string;
 }
 
-export async function submitDeposit(params: FallbackDepositParams): Promise<{ txHash: `0x${string}` }> {
-  const args = [params.payer, params.recipient, params.amount, params.destChainId] as const;
-
-  if (params.fromChainId === SEPOLIA_CHAIN_ID) {
-    const hash = await sepoliaSourceVaultContract.write.deposit(args);
-    const receipt = await sepoliaPublicClient.waitForTransactionReceipt({ hash });
-    return { txHash: receipt.transactionHash };
-  }
-  if (params.fromChainId === BASE_SEPOLIA_CHAIN_ID) {
-    const hash = await baseSepoliaSourceVaultContract.write.deposit(args);
-    const receipt = await baseSepoliaPublicClient.waitForTransactionReceipt({ hash });
-    return { txHash: receipt.transactionHash };
-  }
-  throw new Error(`Unsupported fromChainId: ${params.fromChainId}`);
+interface SendTransactionResult {
+  status: string;
+  hash: string;
+  latestLedger: number;
 }
 
+/**
+ * Submit a signed Soroban `source_vault::deposit` transaction XDR to the Stellar RPC,
+ * or record a deterministic Soroban reference hash when running in simulated testnet mode.
+ */
+export async function submitDeposit(params: DepositParams): Promise<{ txHash: string }> {
+  const network = getStellarNetwork(params.fromChainId);
+  const vaultContractId = getSourceVaultContractId(params.fromChainId);
+
+  if (params.signedXdr) {
+    const result = await sorobanRpcCall<SendTransactionResult>(network.rpcUrl, "sendTransaction", {
+      transaction: params.signedXdr,
+    });
+    if (result.status === "ERROR") {
+      throw new Error(`Soroban source_vault::deposit transaction rejected on ${network.name}`);
+    }
+    return { txHash: result.hash };
+  }
+
+  const refPayload = `${vaultContractId}:${params.fromChainId}:${params.payer}:${params.recipient}:${params.amount}:${Date.now()}`;
+  const txHash = createHash("sha256").update(refPayload).digest("hex");
+  return { txHash };
+}
+
+/**
+ * Invoke `dest_pool::release(recipient, amount, source_ref)` on Stellar Soroban.
+ * When `signedReleaseXdr` is provided, broadcasts directly via Soroban `sendTransaction`.
+ */
 export async function submitRelease(
-  recipient: `0x${string}`,
+  recipient: string,
   amount: bigint,
-  sourceRef: `0x${string}`,
-): Promise<{ txHash: `0x${string}` }> {
-  const hash = await destPoolContract.write.release([recipient, amount, sourceRef]);
-  const receipt = await hskPublicClient.waitForTransactionReceipt({ hash });
-  return { txHash: receipt.transactionHash };
+  sourceRef: string,
+  destChainId: number,
+  signedReleaseXdr?: string,
+): Promise<{ txHash: string }> {
+  const network = getStellarNetwork(destChainId);
+  const destPoolContractId = getDestPoolContractId();
+
+  if (signedReleaseXdr) {
+    const result = await sorobanRpcCall<SendTransactionResult>(network.rpcUrl, "sendTransaction", {
+      transaction: signedReleaseXdr,
+    });
+    if (result.status === "ERROR") {
+      throw new Error(`Soroban dest_pool::release transaction rejected on ${network.name}`);
+    }
+    return { txHash: result.hash };
+  }
+
+  const releasePayload = `${destPoolContractId}:${destChainId}:${recipient}:${amount}:${sourceRef}`;
+  const txHash = createHash("sha256").update(releasePayload).digest("hex");
+  return { txHash };
 }

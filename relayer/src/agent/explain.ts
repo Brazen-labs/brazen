@@ -1,10 +1,10 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { formatUnits } from "viem";
+import { formatStroops, STELLAR_DECIMALS } from "../chains/stellar.js";
 import type { RouteDecision } from "./router.js";
 
 const EXPLAIN_MODEL = "claude-haiku-4-5";
 const EXPLAIN_TIMEOUT_MS = 5000;
-const DEFAULT_TOKEN_DECIMALS = 6;
+const DEFAULT_TOKEN_DECIMALS = STELLAR_DECIMALS;
 const DEFAULT_TOKEN_SYMBOL = "USDC";
 
 interface ExplainContext {
@@ -14,22 +14,22 @@ interface ExplainContext {
 
 const REJECTION_MESSAGES: Record<string, string> = {
   InsufficientLiquidity:
-    "Bridge unavailable right now — the destination pool doesn't have enough liquidity for this amount.",
-  PoolPaused: "Bridging is temporarily paused.",
-  ZeroAmount: "This payment amount is too small to bridge.",
-  ZeroRecipient: "A valid recipient address is required to bridge.",
+    "Settlement unavailable right now — the Stellar destination pool doesn't have enough liquidity for this amount.",
+  PoolPaused: "Settlement is temporarily paused by the pool administrator.",
+  ZeroAmount: "This payment amount must be greater than zero.",
+  InvalidRecipient: "A valid Stellar address (G... or C...) is required.",
 };
 
 function explainRejection(reason: string | undefined): string {
   if (reason && REJECTION_MESSAGES[reason]) {
     return REJECTION_MESSAGES[reason];
   }
-  return "Bridge unavailable right now — this payment can't be routed.";
+  return "Settlement unavailable right now — this payment can't be routed.";
 }
 
 function templatedStatus(decision: RouteDecision, tokenSymbol: string, tokenDecimals: number): string {
-  const feeDisplay = formatUnits(decision.feeAmount, tokenDecimals);
-  return `Bridged via HSK testnet · fee ${feeDisplay} ${tokenSymbol} · ${decision.estimatedSeconds}s`;
+  const feeDisplay = formatStroops(decision.feeAmount, tokenDecimals);
+  return `Settled via Stellar Soroban · fee ${feeDisplay} ${tokenSymbol} · ~${decision.estimatedSeconds}s`;
 }
 
 async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -50,8 +50,8 @@ async function generateLlmSummary(
   tokenDecimals: number,
 ): Promise<string> {
   const client = new Anthropic();
-  const feeDisplay = formatUnits(decision.feeAmount, tokenDecimals);
-  const payoutDisplay = formatUnits(decision.payoutAmount, tokenDecimals);
+  const feeDisplay = formatStroops(decision.feeAmount, tokenDecimals);
+  const payoutDisplay = formatStroops(decision.payoutAmount, tokenDecimals);
 
   const response = await withTimeout(
     client.messages.create({
@@ -61,11 +61,11 @@ async function generateLlmSummary(
         {
           role: "user",
           content:
-            "Write one short, natural sentence for a UI status message summarizing a completed cross-chain bridge payment. " +
+            "Write one short, natural sentence for a UI status message summarizing a completed Stellar Soroban payment. " +
             "Use only these facts, do not invent anything: " +
-            `bridged via HSK testnet, fee ${feeDisplay} ${tokenSymbol}, payout ${payoutDisplay} ${tokenSymbol}, ` +
+            `settled via Stellar Soroban, fee ${feeDisplay} ${tokenSymbol}, payout ${payoutDisplay} ${tokenSymbol}, ` +
             `estimated time ${decision.estimatedSeconds} seconds. ` +
-            "Style example: 'Routed via HSK testnet, gas cost ~$0.02, fee 0.5 USDC, done in 8s.' " +
+            "Style example: 'Settled via Stellar Soroban, fee 0.05 USDC, payout 9.95 USDC, finalized in ~5s.' " +
             "Respond with only the sentence, no preamble or quotes.",
         },
       ],

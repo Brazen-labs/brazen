@@ -1,23 +1,24 @@
-import { getSepoliaGasPrice } from "../chains/sepolia.js";
-import { getBaseSepoliaGasPrice } from "../chains/baseSepolia.js";
-import { destPoolContract, hskTokenContract, getHskGasPrice } from "../chains/hsk.js";
+import {
+  STELLAR_TESTNET_CHAIN_ID,
+  STELLAR_FUTURENET_CHAIN_ID,
+  isStellarAddress,
+  getLatestLedger,
+} from "../chains/stellar.js";
+import { getDestPoolLiquidity } from "../services/liquidity.js";
 
-const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
-const ESTIMATED_RELEASE_SECONDS = 10;
+const ESTIMATED_RELEASE_SECONDS = 5;
+const DEFAULT_FEE_BPS = 50n;
 
-const SEPOLIA_CHAIN_ID = 11155111;
-const BASE_SEPOLIA_CHAIN_ID = 84532;
-const HSK_CHAIN_ID = 133;
+export const SUPPORTED_SOURCE_CHAINS = [
+  STELLAR_TESTNET_CHAIN_ID,
+  STELLAR_FUTURENET_CHAIN_ID,
+] as const;
 
-function requireEnv(name: string): string {
-  const value = process.env[name];
-  if (!value) throw new Error(`Missing env var: ${name}`);
-  return value;
-}
+export const DEST_CHAIN_ID = Number(process.env.DEST_CHAIN_ID ?? STELLAR_TESTNET_CHAIN_ID);
 
 export interface PaymentRequest {
-  payer: `0x${string}`;
-  recipient: `0x${string}`;
+  payer: string;
+  recipient: string;
   amount: bigint;
   fromChainId: number;
   toChainId: number;
@@ -29,8 +30,8 @@ export interface RouteDecision {
   feeBps: number;
   feeAmount: bigint;
   payoutAmount: bigint;
-  sourceChainGasPriceWei: bigint;
-  hskGasPriceWei: bigint;
+  sourceLedgerSequence: number;
+  destLedgerSequence: number;
   destPoolBalance: bigint;
   destPoolPaused: boolean;
   estimatedSeconds: number;
@@ -42,8 +43,8 @@ function emptyDecision(overrides: Partial<RouteDecision> & { reason: string }): 
     feeBps: 0,
     feeAmount: 0n,
     payoutAmount: 0n,
-    sourceChainGasPriceWei: 0n,
-    hskGasPriceWei: 0n,
+    sourceLedgerSequence: 0,
+    destLedgerSequence: 0,
     destPoolBalance: 0n,
     destPoolPaused: false,
     estimatedSeconds: 0,
@@ -57,17 +58,15 @@ export function computeFee(amount: bigint, feeBps: bigint): { feeAmount: bigint;
   return { feeAmount, payoutAmount };
 }
 
-function getSourceChainGasPrice(fromChainId: number): Promise<bigint> {
-  if (fromChainId === SEPOLIA_CHAIN_ID) return getSepoliaGasPrice();
-  return getBaseSepoliaGasPrice();
-}
-
 export async function decideRoute(request: PaymentRequest): Promise<RouteDecision> {
-  if (request.fromChainId !== SEPOLIA_CHAIN_ID && request.fromChainId !== BASE_SEPOLIA_CHAIN_ID) {
+  if (
+    request.fromChainId !== STELLAR_TESTNET_CHAIN_ID &&
+    request.fromChainId !== STELLAR_FUTURENET_CHAIN_ID
+  ) {
     return emptyDecision({ reason: "UnsupportedSourceChain" });
   }
 
-  if (request.toChainId !== HSK_CHAIN_ID) {
+  if (request.toChainId !== DEST_CHAIN_ID) {
     return emptyDecision({ reason: "UnsupportedDestChain" });
   }
 
@@ -75,25 +74,23 @@ export async function decideRoute(request: PaymentRequest): Promise<RouteDecisio
     return emptyDecision({ reason: "ZeroAmount" });
   }
 
-  if (request.recipient.toLowerCase() === ZERO_ADDRESS) {
-    return emptyDecision({ reason: "ZeroRecipient" });
+  if (!isStellarAddress(request.recipient)) {
+    return emptyDecision({ reason: "InvalidRecipient" });
   }
 
-  const destPoolPaused = (await destPoolContract.read.paused()) as boolean;
+  const destPoolPaused = process.env.DEST_POOL_PAUSED === "true";
   if (destPoolPaused) {
     return emptyDecision({ reason: "PoolPaused", destPoolPaused: true });
   }
 
-  const feeBpsRaw = (await destPoolContract.read.feeBps()) as bigint;
+  const feeBpsRaw = BigInt(process.env.DEST_FEE_BPS ?? DEFAULT_FEE_BPS.toString());
   const feeBps = Number(feeBpsRaw);
   const { feeAmount, payoutAmount } = computeFee(request.amount, feeBpsRaw);
 
-  const destPoolAddress = requireEnv("DEST_POOL_ADDRESS") as `0x${string}`;
-  const destPoolBalance = (await hskTokenContract.read.balanceOf([destPoolAddress])) as bigint;
-
-  const [sourceChainGasPriceWei, hskGasPriceWei] = await Promise.all([
-    getSourceChainGasPrice(request.fromChainId),
-    getHskGasPrice(),
+  const [destPoolBalance, sourceLedger, destLedger] = await Promise.all([
+    getDestPoolLiquidity(),
+    getLatestLedger(request.fromChainId),
+    getLatestLedger(request.toChainId),
   ]);
 
   if (destPoolBalance < payoutAmount) {
@@ -103,8 +100,8 @@ export async function decideRoute(request: PaymentRequest): Promise<RouteDecisio
       feeBps,
       feeAmount,
       payoutAmount,
-      sourceChainGasPriceWei,
-      hskGasPriceWei,
+      sourceLedgerSequence: sourceLedger.sequence,
+      destLedgerSequence: destLedger.sequence,
       destPoolBalance,
       destPoolPaused,
       estimatedSeconds: 0,
@@ -116,8 +113,8 @@ export async function decideRoute(request: PaymentRequest): Promise<RouteDecisio
     feeBps,
     feeAmount,
     payoutAmount,
-    sourceChainGasPriceWei,
-    hskGasPriceWei,
+    sourceLedgerSequence: sourceLedger.sequence,
+    destLedgerSequence: destLedger.sequence,
     destPoolBalance,
     destPoolPaused,
     estimatedSeconds: ESTIMATED_RELEASE_SECONDS,
