@@ -9,7 +9,7 @@ export default function PhoneMockupStack() {
               <span className="h-1.5 w-1.5 rounded-full bg-accent" />
             </div>
             <div className="flex-1 px-3 pb-4">
-              <p className="text-[9px] text-body">Bridge USDC to HSK Testnet</p>
+              <p className="text-[9px] text-body">Settle USDC on Stellar Soroban</p>
               <p className="mt-0.5 text-[11px] font-semibold text-ink">
                 Sign once, no gas required
               </p>
@@ -18,7 +18,7 @@ export default function PhoneMockupStack() {
                 <p className="text-sm font-bold text-ink">1.0 USDC</p>
               </div>
               <div className="mt-2 rounded-xl border border-border bg-white p-2.5">
-                <p className="text-[8px] text-body">Recipient (on HSK testnet)</p>
+                <p className="text-[8px] text-body">Recipient (Stellar G...)</p>
                 <p className="truncate text-[9px] font-mono text-ink">0xf611...F8B9</p>
               </div>
               <div className="mt-3 rounded-lg bg-accent py-1.5 text-center text-[9px] font-semibold text-white">
@@ -56,13 +56,13 @@ export default function PhoneMockupStack() {
               <div className="mt-3 space-y-1.5">
                 <div className="flex items-center justify-between rounded-lg border border-white/15 px-2 py-1.5">
                   <span className="text-[8px] text-white/70">
-                    Sepolia Explorer
+                    Stellar Expert (Source)
                   </span>
                   <span className="text-[9px] text-accent">View</span>
                 </div>
                 <div className="flex items-center justify-between rounded-lg border border-white/15 px-2 py-1.5">
                   <span className="text-[8px] text-white/70">
-                    HSK Testnet Explorer
+                    Stellar Expert (Release)
                   </span>
                   <span className="text-[9px] text-accent">View</span>
                 </div>
@@ -82,7 +82,7 @@ export default function PhoneMockupStack() {
               </span>
             </div>
             <div className="flex-1 px-4 pb-5">
-              <p className="text-[10px] text-body">Sepolia &rarr; HSK Testnet</p>
+              <p className="text-[10px] text-body">Stellar Testnet &rarr; Soroban Pool</p>
               <p className="mt-0.5 text-sm font-semibold text-ink">
                 Bridge complete
               </p>
@@ -93,7 +93,7 @@ export default function PhoneMockupStack() {
                       Deposit confirmed
                     </span>
                     <span className="text-[10px] font-bold text-accent">
-                      Sepolia
+                      Stellar Testnet
                     </span>
                   </div>
                   <p className="mt-0.5 text-[8px] text-body">
@@ -106,7 +106,7 @@ export default function PhoneMockupStack() {
                       Released
                     </span>
                     <span className="text-[10px] font-bold text-accent">
-                      HSK Testnet
+                      Soroban Pool
                     </span>
                   </div>
                   <p className="mt-0.5 text-[8px] text-body">
@@ -116,7 +116,7 @@ export default function PhoneMockupStack() {
               </div>
               <div className="mt-4 rounded-xl border border-border bg-white px-3 py-2.5">
                 <p className="text-[8px] text-body">
-                  Routed via HSK testnet, gas paid by relayer, done in ~10s.
+                  Settled via Stellar Soroban, fee 0.05 USDC, finalized in ~5s.
                 </p>
               </div>
             </div>

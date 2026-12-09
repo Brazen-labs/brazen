@@ -1,0 +1,267 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import express from "express";
+
+import {
+  formatStroops,
+  isStellarAddress,
+  STELLAR_FUTURENET_CHAIN_ID,
+  STELLAR_TESTNET_CHAIN_ID,
+} from "../chains/stellar.js";
+import { computeFee, type RouteDecision } from "../agent/router.js";
+import {
+  createApiRouter,
+  payloadFingerprint,
+  validatePayRequest,
+  type ApiRouterDeps,
+  type PayRequestBody,
+} from "./routes.js";
+
+const VALID_PAYER = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+const VALID_RECIPIENT = "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+const OTHER_RECIPIENT = "GCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+const VALID_CONTRACT = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+const BASE_PAYLOAD: PayRequestBody = {
+  fromChainId: STELLAR_TESTNET_CHAIN_ID,
+  toChainId: STELLAR_TESTNET_CHAIN_ID,
+  payer: VALID_PAYER,
+  recipient: VALID_RECIPIENT,
+  amount: "100000000", // 10 USDC (7 decimals)
+};
+
+function mockViableDecision(): RouteDecision {
+  return {
+    viable: true,
+    feeBps: 50,
+    feeAmount: 500_000n,
+    payoutAmount: 99_500_000n,
+    sourceLedgerSequence: 120_000,
+    destLedgerSequence: 120_001,
+    destPoolBalance: 5_000_000_000n,
+    destPoolPaused: false,
+    estimatedSeconds: 5,
+  };
+}
+
+function mockUnviableDecision(reason = "InsufficientLiquidity"): RouteDecision {
+  return {
+    viable: false,
+    reason,
+    feeBps: 50,
+    feeAmount: 500_000n,
+    payoutAmount: 99_500_000n,
+    sourceLedgerSequence: 120_000,
+    destLedgerSequence: 120_001,
+    destPoolBalance: 100n,
+    destPoolPaused: false,
+    estimatedSeconds: 0,
+  };
+}
+
+async function withServer<T>(
+  deps: ApiRouterDeps,
+  fn: (baseUrl: string) => Promise<T>,
+): Promise<T> {
+  const app = express();
+  app.use(express.json());
+  app.use("/", createApiRouter(deps));
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    return await fn(baseUrl);
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve())),
+    );
+  }
+}
+
+describe("Stellar helpers & computeFee", () => {
+  it("validates Stellar G... account and C... contract StrKey addresses", () => {
+    assert.equal(isStellarAddress(VALID_PAYER), true);
+    assert.equal(isStellarAddress(VALID_CONTRACT), true);
+    assert.equal(isStellarAddress("0x1111111111111111111111111111111111111111"), false);
+    assert.equal(isStellarAddress("GSHORT"), false);
+  });
+
+  it("formats 7-decimal stroops accurately", () => {
+    assert.equal(formatStroops(100_000_000n), "10");
+    assert.equal(formatStroops(99_500_000n), "9.95");
+    assert.equal(formatStroops(500_000n), "0.05");
+  });
+
+  it("computes basis-point fee and net payout accurately", () => {
+    const res = computeFee(100_000_000n, 50n);
+    assert.equal(res.feeAmount, 500_000n);
+    assert.equal(res.payoutAmount, 99_500_000n);
+  });
+});
+
+describe("validatePayRequest & payloadFingerprint", () => {
+  it("accepts valid Stellar Testnet and Futurenet requests", () => {
+    assert.equal(validatePayRequest(BASE_PAYLOAD), null);
+    assert.equal(
+      validatePayRequest({ ...BASE_PAYLOAD, fromChainId: STELLAR_FUTURENET_CHAIN_ID }),
+      null,
+    );
+  });
+
+  it("rejects unsupported source chain", () => {
+    assert.match(
+      validatePayRequest({ ...BASE_PAYLOAD, fromChainId: 11155111 }) ?? "",
+      /1001 \(Stellar Testnet\)/,
+    );
+  });
+
+  it("rejects invalid Stellar addresses and non-positive amounts", () => {
+    assert.match(validatePayRequest({ ...BASE_PAYLOAD, payer: "0x1234" }) ?? "", /Stellar address/);
+    assert.match(validatePayRequest({ ...BASE_PAYLOAD, recipient: "bad" }) ?? "", /Stellar address/);
+    assert.match(validatePayRequest({ ...BASE_PAYLOAD, amount: "0" }) ?? "", /positive integer/);
+    assert.match(validatePayRequest({ ...BASE_PAYLOAD, amount: "-10" }) ?? "", /positive integer/);
+  });
+
+  it("rejects empty signedXdr when provided", () => {
+    assert.match(
+      validatePayRequest({ ...BASE_PAYLOAD, signedXdr: "   " }) ?? "",
+      /signedXdr/,
+    );
+  });
+
+  it("produces deterministic payload fingerprints", () => {
+    assert.equal(payloadFingerprint(BASE_PAYLOAD), payloadFingerprint({ ...BASE_PAYLOAD }));
+  });
+});
+
+describe("API routes", () => {
+  it("POST /quote returns 200 for viable routes and 422 for non-viable routes", async () => {
+    await withServer({ decideRoute: async () => mockViableDecision() }, async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/quote`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(BASE_PAYLOAD),
+      });
+      assert.equal(res.status, 200);
+      const data = (await res.json()) as { decision: { viable: boolean; payoutAmount: string } };
+      assert.equal(data.decision.viable, true);
+      assert.equal(data.decision.payoutAmount, "99500000");
+    });
+
+    await withServer({ decideRoute: async () => mockUnviableDecision() }, async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/quote`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(BASE_PAYLOAD),
+      });
+      assert.equal(res.status, 422);
+      const data = (await res.json()) as { decision: { viable: boolean; reason: string } };
+      assert.equal(data.decision.viable, false);
+      assert.equal(data.decision.reason, "InsufficientLiquidity");
+    });
+  });
+
+  it("POST /pay supports Idempotency-Key replay and rejects mismatched payload with 409", async () => {
+    let executions = 0;
+
+    await withServer(
+      {
+        decideRoute: async () => mockViableDecision(),
+        executePayment: async () => {
+          executions += 1;
+        },
+      },
+      async (baseUrl) => {
+        const first = await fetch(`${baseUrl}/pay`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": "stellar-idem-001",
+          },
+          body: JSON.stringify(BASE_PAYLOAD),
+        });
+        assert.equal(first.status, 202);
+        const firstJson = (await first.json()) as { id: string };
+        assert.ok(firstJson.id);
+        assert.equal(executions, 1);
+
+        const replay = await fetch(`${baseUrl}/pay`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": "stellar-idem-001",
+          },
+          body: JSON.stringify(BASE_PAYLOAD),
+        });
+        assert.equal(replay.status, 200);
+        const replayJson = (await replay.json()) as { id: string; replayed: boolean };
+        assert.equal(replayJson.id, firstJson.id);
+        assert.equal(replayJson.replayed, true);
+        assert.equal(executions, 1);
+
+        const conflict = await fetch(`${baseUrl}/pay`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": "stellar-idem-001",
+          },
+          body: JSON.stringify({ ...BASE_PAYLOAD, amount: "200000000" }),
+        });
+        assert.equal(conflict.status, 409);
+        assert.equal(executions, 1);
+      },
+    );
+  });
+
+  it("GET /payments filters results and GET /status/:id returns 200 or 404", async () => {
+    await withServer(
+      {
+        decideRoute: async () => mockViableDecision(),
+        executePayment: async () => {},
+      },
+      async (baseUrl) => {
+        const res1 = await fetch(`${baseUrl}/pay`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(BASE_PAYLOAD),
+        });
+        const { id: id1 } = (await res1.json()) as { id: string };
+
+        await fetch(`${baseUrl}/pay`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...BASE_PAYLOAD, recipient: OTHER_RECIPIENT }),
+        });
+
+        const allRes = await fetch(`${baseUrl}/payments`);
+        assert.equal(allRes.status, 200);
+        const allJson = (await allRes.json()) as { data: unknown[]; total: number };
+        assert.equal(allJson.total, 2);
+
+        const filteredRes = await fetch(
+          `${baseUrl}/payments?recipient=${OTHER_RECIPIENT}&limit=1`,
+        );
+        const filteredJson = (await filteredRes.json()) as {
+          data: Array<{ recipient: string }>;
+          total: number;
+        };
+        assert.equal(filteredJson.total, 1);
+        assert.equal(filteredJson.data[0].recipient, OTHER_RECIPIENT);
+
+        const statusRes = await fetch(`${baseUrl}/status/${id1}`);
+        assert.equal(statusRes.status, 200);
+        const statusJson = (await statusRes.json()) as { id: string; state: string };
+        assert.equal(statusJson.id, id1);
+        assert.equal(statusJson.state, "pending_deposit");
+
+        const missingRes = await fetch(`${baseUrl}/status/does-not-exist`);
+        assert.equal(missingRes.status, 404);
+      },
+    );
+  });
+});

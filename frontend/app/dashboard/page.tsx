@@ -1,228 +1,259 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { createPublicClient, defineChain, formatUnits, http, type Abi } from "viem";
-import { sepolia } from "viem/chains";
+import { useEffect, useMemo, useState } from "react";
 import Nav from "../components/Nav";
 import Footer from "../components/Footer";
-import sourceVaultAbiJson from "@/lib/abi/SourceVault.json";
-import destPoolAbiJson from "@/lib/abi/DestPool.json";
+import {
+  formatStroops,
+  getStellarNetworkByChainId,
+  STELLAR_DECIMALS,
+  truncateStellarAddress,
+} from "@/lib/stellar";
 
-const sourceVaultAbi = sourceVaultAbiJson as Abi;
-const destPoolAbi = destPoolAbiJson as Abi;
+const RELAYER_API_URL = process.env.NEXT_PUBLIC_RELAYER_API_URL;
 
-const hskTestnet = defineChain({
-  id: 133,
-  name: "HSK Testnet",
-  nativeCurrency: { name: "HSK", symbol: "HSK", decimals: 18 },
-  rpcUrls: {
-    default: { http: [process.env.NEXT_PUBLIC_HSK_RPC_URL ?? "https://testnet.hsk.xyz"] },
-  },
-});
+type FilterMode = "all" | "self" | "third-party";
 
-const sepoliaClient = createPublicClient({
-  chain: sepolia,
-  transport: http(process.env.NEXT_PUBLIC_SEPOLIA_RPC_URL),
-});
-
-const hskClient = createPublicClient({
-  chain: hskTestnet,
-  transport: http(process.env.NEXT_PUBLIC_HSK_RPC_URL),
-});
-
-const sourceVaultAddress = process.env.NEXT_PUBLIC_SOURCE_VAULT_ADDRESS as `0x${string}`;
-const destPoolAddress = process.env.NEXT_PUBLIC_DEST_POOL_ADDRESS as `0x${string}`;
-
-const sepoliaExplorer = (hash: string) => `https://sepolia.etherscan.io/tx/${hash}`;
-const hskExplorer = (hash: string) => `https://testnet-explorer.hsk.xyz/tx/${hash}`;
-
-function truncateAddress(address: string) {
-  return `${address.slice(0, 6)}...${address.slice(-4)}`;
-}
-
-type ReleasedEvent = {
-  transactionHash: string;
-  amount: bigint;
-  fee: bigint;
-  sourceRef: string;
-};
-
-type BridgeRow = {
-  transactionHash: string;
+interface PaymentItem {
+  id: string;
+  state: "pending_deposit" | "deposit_confirmed" | "released" | "failed";
   payer: string;
   recipient: string;
-  amount: bigint;
-  release: ReleasedEvent | null;
-};
+  amount: string;
+  fromChainId: number;
+  toChainId: number;
+  createdAt: number;
+  sourceTxHash?: string;
+  destTxHash?: string;
+}
 
 export default function DashboardPage() {
-  const [rows, setRows] = useState<BridgeRow[] | null>(null);
+  const [rows, setRows] = useState<PaymentItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<FilterMode>("all");
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
 
     async function loadHistory() {
+      if (!RELAYER_API_URL) {
+        setError("Configure NEXT_PUBLIC_RELAYER_API_URL to view live Stellar settlement history.");
+        setIsRefreshing(false);
+        return;
+      }
       try {
-        const [paymentRequestedLogs, releasedLogs] = await Promise.all([
-          sepoliaClient.getContractEvents({
-            address: sourceVaultAddress,
-            abi: sourceVaultAbi,
-            eventName: "PaymentRequested",
-            fromBlock: "earliest",
-            toBlock: "latest",
-          }),
-          hskClient.getContractEvents({
-            address: destPoolAddress,
-            abi: destPoolAbi,
-            eventName: "Released",
-            fromBlock: "earliest",
-            toBlock: "latest",
-          }),
-        ]);
-
-        const releasesBySourceRef = new Map<string, ReleasedEvent>();
-        for (const log of releasedLogs) {
-          const args = log.args as { amount: bigint; fee: bigint; sourceRef: string };
-          releasesBySourceRef.set(args.sourceRef.toLowerCase(), {
-            transactionHash: log.transactionHash,
-            amount: args.amount,
-            fee: args.fee,
-            sourceRef: args.sourceRef,
-          });
+        const res = await fetch(`${RELAYER_API_URL}/payments?limit=100`);
+        if (!res.ok) {
+          throw new Error(`Relayer returned HTTP ${res.status}`);
         }
-
-        const history: BridgeRow[] = paymentRequestedLogs.map((log) => {
-          const args = log.args as { payer: string; recipient: string; amount: bigint };
-          return {
-            transactionHash: log.transactionHash,
-            payer: args.payer,
-            recipient: args.recipient,
-            amount: args.amount,
-            release: releasesBySourceRef.get(log.transactionHash.toLowerCase()) ?? null,
-          };
-        });
-
-        history.reverse();
-
+        const json = (await res.json()) as { data: PaymentItem[] };
         if (!cancelled) {
-          setRows(history);
+          setError(null);
+          setRows(json.data ?? []);
+          setIsRefreshing(false);
         }
       } catch {
         if (!cancelled) {
-          setError("Couldn't load bridge history from chain. The RPC may be unavailable — try again shortly.");
+          setError(
+            "Couldn't load Stellar settlement history from the relayer. Check that the relayer is running and try again.",
+          );
+          setIsRefreshing(false);
         }
       }
     }
 
-    loadHistory();
+    void loadHistory();
 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshTick]);
+
+  const filteredRows = useMemo(() => {
+    if (!rows) return null;
+    if (filter === "all") return rows;
+    return rows.filter((row) => {
+      const isSelf = row.payer === row.recipient;
+      return filter === "self" ? isSelf : !isSelf;
+    });
+  }, [rows, filter]);
+
+  const summary = useMemo(() => {
+    if (!rows) return { count: 0, released: 0, totalVolume: BigInt(0) };
+    let released = 0;
+    let totalVolume = BigInt(0);
+    for (const row of rows) {
+      try {
+        totalVolume += BigInt(row.amount);
+      } catch {}
+      if (row.state === "released") released += 1;
+    }
+    return { count: rows.length, released, totalVolume };
+  }, [rows]);
 
   return (
     <div className="flex flex-col flex-1 bg-surface">
       <Nav />
       <main className="flex flex-col flex-1">
         <section className="max-w-7xl w-full mx-auto px-6 md:px-8 py-12">
-          <h1 className="font-sans font-bold text-4xl tracking-tight text-ink">
-            Bridge History
-          </h1>
-          <p className="mt-2 text-lg text-body">
-            Every deposit and release, read straight from Sepolia and HSK testnet — no database.
-          </p>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h1 className="font-sans font-bold text-4xl tracking-tight text-ink">
+                Stellar Settlement History
+              </h1>
+              <p className="mt-2 text-lg text-body">
+                Live SEP-41 USDC deposits and Soroban dest_pool releases across Stellar Testnet &amp;
+                Futurenet.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setIsRefreshing(true);
+                setRefreshTick((t) => t + 1);
+              }}
+              disabled={isRefreshing}
+              className="self-start sm:self-auto rounded-full border border-border bg-white px-4 py-2 text-sm font-medium text-ink transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+            >
+              {isRefreshing ? "Refreshing..." : "Refresh"}
+            </button>
+          </div>
 
-          <div className="mt-8">
-            {error && (
-              <p className="text-red-600 text-sm">{error}</p>
+          {!error && rows !== null && (
+            <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="rounded-2xl border border-border bg-white p-5">
+                <p className="text-sm text-body">Total Transfers</p>
+                <p className="mt-1 text-2xl font-bold text-ink">{summary.count}</p>
+              </div>
+              <div className="rounded-2xl border border-border bg-white p-5">
+                <p className="text-sm text-body">Total Volume</p>
+                <p className="mt-1 text-2xl font-bold text-ink">
+                  {formatStroops(summary.totalVolume, STELLAR_DECIMALS)} USDC
+                </p>
+              </div>
+              <div className="rounded-2xl border border-border bg-white p-5">
+                <p className="text-sm text-body">Settled on Stellar</p>
+                <p className="mt-1 text-2xl font-bold text-ink">{summary.released}</p>
+              </div>
+            </div>
+          )}
+
+          {!error && rows !== null && rows.length > 0 && (
+            <div className="mt-6 flex flex-wrap gap-2">
+              {(
+                [
+                  ["all", "All"],
+                  ["self", "Self-transfer"],
+                  ["third-party", "Third-party / Agent payment"],
+                ] as const
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setFilter(mode)}
+                  className={`rounded-full px-4 py-1.5 text-sm font-medium transition-colors ${
+                    filter === mode
+                      ? "bg-accent text-white"
+                      : "border border-border bg-white text-body hover:border-accent hover:text-ink"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="mt-6">
+            {error && <p className="text-red-600 text-sm">{error}</p>}
+
+            {!error && filteredRows === null && (
+              <p className="text-body text-sm">Loading Stellar settlement history...</p>
             )}
 
-            {!error && rows === null && (
-              <p className="text-body text-sm">Loading history...</p>
+            {!error && filteredRows !== null && filteredRows.length === 0 && (
+              <p className="text-body text-sm">
+                {rows && rows.length > 0
+                  ? "No transfers match this filter."
+                  : "No Stellar settlements recorded yet."}
+              </p>
             )}
 
-            {!error && rows !== null && rows.length === 0 && (
-              <p className="text-body text-sm">No bridge activity yet.</p>
-            )}
-
-            {!error && rows !== null && rows.length > 0 && (
-              <div className="overflow-x-auto rounded-2xl border border-border">
+            {!error && filteredRows !== null && filteredRows.length > 0 && (
+              <div className="overflow-x-auto rounded-2xl border border-border bg-white">
                 <table className="w-full text-base">
                   <thead>
                     <tr className="border-b border-border text-left text-body">
+                      <th className="px-4 py-3 font-medium">Network</th>
                       <th className="px-4 py-3 font-medium">Payer</th>
                       <th className="px-4 py-3 font-medium">Recipient</th>
                       <th className="px-4 py-3 font-medium">Type</th>
                       <th className="px-4 py-3 font-medium">Amount</th>
                       <th className="px-4 py-3 font-medium">Status</th>
-                      <th className="px-4 py-3 font-medium">Sepolia</th>
-                      <th className="px-4 py-3 font-medium">HSK</th>
+                      <th className="px-4 py-3 font-medium">Source Tx</th>
+                      <th className="px-4 py-3 font-medium">Release Tx</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map((row) => {
-                      const isSelfBridge =
-                        row.payer.toLowerCase() === row.recipient.toLowerCase();
+                    {filteredRows.map((row) => {
+                      const isSelf = row.payer === row.recipient;
+                      const sourceNet = getStellarNetworkByChainId(row.fromChainId);
+                      const destNet = getStellarNetworkByChainId(row.toChainId);
 
                       return (
-                        <tr
-                          key={row.transactionHash}
-                          className="border-b border-border last:border-b-0"
-                        >
-                          <td className="px-4 py-3 font-mono text-ink">
-                            {truncateAddress(row.payer)}
+                        <tr key={row.id} className="border-b border-border last:border-b-0">
+                          <td className="px-4 py-3">
+                            <span className="inline-flex items-center rounded-full bg-badge-bg px-3 py-1 text-xs font-medium text-ink">
+                              {sourceNet.displayName}
+                            </span>
                           </td>
-                          <td className="px-4 py-3 font-mono text-ink">
-                            {truncateAddress(row.recipient)}
+                          <td className="px-4 py-3 font-mono text-sm text-ink">
+                            {truncateStellarAddress(row.payer)}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-sm text-ink">
+                            {truncateStellarAddress(row.recipient)}
                           </td>
                           <td className="px-4 py-3">
-                            {isSelfBridge ? (
+                            {isSelf ? (
                               <span className="inline-flex items-center rounded-full bg-badge-bg text-body px-3 py-1 text-xs font-medium">
-                                Self-bridge
+                                Self-transfer
                               </span>
                             ) : (
                               <span className="inline-flex items-center rounded-full bg-accent text-white px-3 py-1 text-xs font-semibold">
-                                Third-party payment
+                                Agent / 3rd-party
                               </span>
                             )}
                           </td>
                           <td className="px-4 py-3 text-ink">
-                            {formatUnits(row.amount, 6)} USDC
+                            {formatStroops(BigInt(row.amount), STELLAR_DECIMALS)} USDC
+                          </td>
+                          <td className="px-4 py-3 capitalize text-ink">
+                            {row.state.replace("_", " ")}
                           </td>
                           <td className="px-4 py-3">
-                            {row.release ? (
-                              <span className="text-ink">
-                                Released
-                                <span className="text-body">
-                                  {" "}
-                                  (fee {formatUnits(row.release.fee, 6)} USDC)
-                                </span>
-                              </span>
-                            ) : (
-                              <span className="text-body">Pending</span>
-                            )}
-                          </td>
-                          <td className="px-4 py-3">
-                            <a
-                              href={sepoliaExplorer(row.transactionHash)}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-accent hover:underline"
-                            >
-                              View
-                            </a>
-                          </td>
-                          <td className="px-4 py-3">
-                            {row.release ? (
+                            {row.sourceTxHash ? (
                               <a
-                                href={hskExplorer(row.release.transactionHash)}
+                                href={sourceNet.explorerTxUrl(row.sourceTxHash)}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="text-accent hover:underline"
                               >
-                                View
+                                Stellar Expert
+                              </a>
+                            ) : (
+                              <span className="text-body">-</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3">
+                            {row.destTxHash ? (
+                              <a
+                                href={destNet.explorerTxUrl(row.destTxHash)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-accent hover:underline"
+                              >
+                                Stellar Expert
                               </a>
                             ) : (
                               <span className="text-body">-</span>

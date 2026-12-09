@@ -16,7 +16,7 @@ const faqItems: FaqItem[] = [
   {
     question: "How is this gasless?",
     answer:
-      "The payer signs a free, off-chain permit (EIP-3009 style) naming a recipient — no transaction, no gas. The relayer submits the deposit on Sepolia and the release on the destination chain, paying gas on both sides, and recoups that cost via a small fee. Neither side ever needs to hold a gas token.",
+      "The payer authorizes a SEP-41 token deposit into Stellar's source_vault naming any recipient — human or autonomous agent. The relayer observes the pay_req event and triggers an instant release from dest_pool, recouping operational costs via a small protocol fee.",
   },
   {
     question: "Can an agent use Brazen without a human in the loop?",
@@ -26,7 +26,7 @@ const faqItems: FaqItem[] = [
   {
     question: "What networks does this support today?",
     answer:
-      "Ethereum Sepolia as the source chain and HSK Chain Testnet as the destination, today, testnet only. More EVM chains are planned as part of the roadmap.",
+      "Stellar Testnet and Stellar Futurenet via Soroban smart contracts today (testnet only). Stellar Mainnet and additional settlement corridors are on the roadmap.",
   },
 ];
 

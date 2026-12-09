@@ -1,8 +1,15 @@
 #![no_std]
+#![allow(deprecated)]
 
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, symbol_short, token, Address, Env, String,
 };
+
+const DAY_IN_LEDGERS: u32 = 17_280;
+const INSTANCE_BUMP_AMOUNT: u32 = 30 * DAY_IN_LEDGERS;
+const INSTANCE_LIFETIME_THRESHOLD: u32 = INSTANCE_BUMP_AMOUNT - DAY_IN_LEDGERS;
+const PERSISTENT_BUMP_AMOUNT: u32 = 90 * DAY_IN_LEDGERS;
+const PERSISTENT_LIFETIME_THRESHOLD: u32 = PERSISTENT_BUMP_AMOUNT - (7 * DAY_IN_LEDGERS);
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -13,6 +20,23 @@ pub enum Error {
     NotRelayer = 3,
     ZeroAmount = 4,
     InvalidRecipient = 5,
+    ContractPaused = 6,
+    NotOwner = 7,
+    InsufficientBalance = 8,
+    InvalidChainId = 9,
+    PaymentNotFound = 10,
+    MathOverflow = 11,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PaymentRecord {
+    pub payer: Address,
+    pub recipient: String,
+    pub amount: i128,
+    pub dest_chain_id: u64,
+    pub nonce: u64,
+    pub timestamp: u64,
 }
 
 #[contracttype]
@@ -20,23 +44,49 @@ pub enum Error {
 enum DataKey {
     Token,
     Relayer,
+    Owner,
     Nonce,
+    Paused,
+    TotalDeposited,
+    Payment(u64),
 }
 
 #[contract]
 pub struct SourceVault;
 
+fn extend_instance(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+}
+
 #[contractimpl]
 impl SourceVault {
-    /// Initialize the vault with token address and relayer address.
+    /// Initialize the vault with token address and relayer address (owner defaults to relayer).
     pub fn initialize(env: Env, token: Address, relayer: Address) -> Result<(), Error> {
+        Self::initialize_with_owner(env, token, relayer.clone(), relayer)
+    }
+
+    /// Initialize the vault with distinct token, relayer, and owner addresses.
+    pub fn initialize_with_owner(
+        env: Env,
+        token: Address,
+        relayer: Address,
+        owner: Address,
+    ) -> Result<(), Error> {
         if env.storage().instance().has(&DataKey::Token) {
             return Err(Error::AlreadyInitialized);
         }
 
         env.storage().instance().set(&DataKey::Token, &token);
         env.storage().instance().set(&DataKey::Relayer, &relayer);
+        env.storage().instance().set(&DataKey::Owner, &owner);
         env.storage().instance().set(&DataKey::Nonce, &0u64);
+        env.storage().instance().set(&DataKey::Paused, &false);
+        env.storage()
+            .instance()
+            .set(&DataKey::TotalDeposited, &0i128);
+        extend_instance(&env);
 
         Ok(())
     }
@@ -51,11 +101,23 @@ impl SourceVault {
     ) -> Result<u64, Error> {
         payer.require_auth();
 
+        let paused: bool = env
+            .storage()
+            .instance()
+            .get(&DataKey::Paused)
+            .unwrap_or(false);
+        if paused {
+            return Err(Error::ContractPaused);
+        }
+
         if amount <= 0 {
             return Err(Error::ZeroAmount);
         }
-        if recipient.len() == 0 {
+        if recipient.is_empty() {
             return Err(Error::InvalidRecipient);
+        }
+        if dest_chain_id == 0 {
+            return Err(Error::InvalidChainId);
         }
 
         let token: Address = env
@@ -64,27 +126,175 @@ impl SourceVault {
             .get(&DataKey::Token)
             .ok_or(Error::NotInitialized)?;
 
-        let mut nonce: u64 = env
+        let current_nonce: u64 = env
             .storage()
             .instance()
             .get(&DataKey::Nonce)
             .unwrap_or(0);
+        let next_nonce = current_nonce.checked_add(1).ok_or(Error::MathOverflow)?;
+
+        let total_deposited: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::TotalDeposited)
+            .unwrap_or(0);
+        let next_total = total_deposited
+            .checked_add(amount)
+            .ok_or(Error::MathOverflow)?;
 
         // Transfer tokens from payer to this vault contract
         let client = token::Client::new(&env, &token);
-        client.transfer(&payer, &env.current_contract_address(), &amount);
+        client.transfer(&payer, env.current_contract_address(), &amount);
 
-        let current_nonce = nonce;
-        nonce += 1;
-        env.storage().instance().set(&DataKey::Nonce, &nonce);
+        let record = PaymentRecord {
+            payer: payer.clone(),
+            recipient: recipient.clone(),
+            amount,
+            dest_chain_id,
+            nonce: current_nonce,
+            timestamp: env.ledger().timestamp(),
+        };
+        let payment_key = DataKey::Payment(current_nonce);
+        env.storage().persistent().set(&payment_key, &record);
+        env.storage().persistent().extend_ttl(
+            &payment_key,
+            PERSISTENT_LIFETIME_THRESHOLD,
+            PERSISTENT_BUMP_AMOUNT,
+        );
+
+        env.storage().instance().set(&DataKey::Nonce, &next_nonce);
+        env.storage()
+            .instance()
+            .set(&DataKey::TotalDeposited, &next_total);
+        extend_instance(&env);
 
         // Emit PaymentRequested event
         env.events().publish(
-            (symbol_short!("pay_req"), payer.clone()),
+            (symbol_short!("pay_req"), payer),
             (recipient, amount, dest_chain_id, current_nonce),
         );
 
         Ok(current_nonce)
+    }
+
+    /// Owner sweeps escrowed funds for cross-chain relayer rebalancing.
+    pub fn sweep(env: Env, to: Address, amount: i128) -> Result<(), Error> {
+        let owner: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Owner)
+            .ok_or(Error::NotInitialized)?;
+        owner.require_auth();
+
+        if amount <= 0 {
+            return Err(Error::ZeroAmount);
+        }
+
+        let token: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Token)
+            .ok_or(Error::NotInitialized)?;
+        let client = token::Client::new(&env, &token);
+
+        let balance = client.balance(&env.current_contract_address());
+        if balance < amount {
+            return Err(Error::InsufficientBalance);
+        }
+
+        extend_instance(&env);
+        client.transfer(&env.current_contract_address(), &to, &amount);
+        env.events().publish((symbol_short!("swept"), to), amount);
+        Ok(())
+    }
+
+    pub fn pause(env: Env) -> Result<(), Error> {
+        let owner: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Owner)
+            .ok_or(Error::NotInitialized)?;
+        owner.require_auth();
+
+        env.storage().instance().set(&DataKey::Paused, &true);
+        extend_instance(&env);
+        Ok(())
+    }
+
+    pub fn unpause(env: Env) -> Result<(), Error> {
+        let owner: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Owner)
+            .ok_or(Error::NotInitialized)?;
+        owner.require_auth();
+
+        env.storage().instance().set(&DataKey::Paused, &false);
+        extend_instance(&env);
+        Ok(())
+    }
+
+    pub fn set_relayer(env: Env, new_relayer: Address) -> Result<(), Error> {
+        let owner: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Owner)
+            .ok_or(Error::NotInitialized)?;
+        owner.require_auth();
+
+        env.storage()
+            .instance()
+            .set(&DataKey::Relayer, &new_relayer);
+        extend_instance(&env);
+        env.events()
+            .publish((symbol_short!("relayer"), owner), new_relayer);
+        Ok(())
+    }
+
+    pub fn transfer_ownership(env: Env, new_owner: Address) -> Result<(), Error> {
+        let owner: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Owner)
+            .ok_or(Error::NotInitialized)?;
+        owner.require_auth();
+
+        env.storage().instance().set(&DataKey::Owner, &new_owner);
+        extend_instance(&env);
+        env.events()
+            .publish((symbol_short!("own_set"), owner), new_owner);
+        Ok(())
+    }
+
+    pub fn get_payment(env: Env, nonce: u64) -> Result<PaymentRecord, Error> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::Payment(nonce))
+            .ok_or(Error::PaymentNotFound)
+    }
+
+    pub fn get_balance(env: Env) -> Result<i128, Error> {
+        let token: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Token)
+            .ok_or(Error::NotInitialized)?;
+        let client = token::Client::new(&env, &token);
+        Ok(client.balance(&env.current_contract_address()))
+    }
+
+    pub fn get_total_deposited(env: Env) -> Result<i128, Error> {
+        env.storage()
+            .instance()
+            .get(&DataKey::TotalDeposited)
+            .ok_or(Error::NotInitialized)
+    }
+
+    pub fn is_paused(env: Env) -> Result<bool, Error> {
+        env.storage()
+            .instance()
+            .get(&DataKey::Paused)
+            .ok_or(Error::NotInitialized)
     }
 
     pub fn get_token(env: Env) -> Result<Address, Error> {
@@ -101,6 +311,13 @@ impl SourceVault {
             .ok_or(Error::NotInitialized)
     }
 
+    pub fn get_owner(env: Env) -> Result<Address, Error> {
+        env.storage()
+            .instance()
+            .get(&DataKey::Owner)
+            .ok_or(Error::NotInitialized)
+    }
+
     pub fn get_nonce(env: Env) -> Result<u64, Error> {
         env.storage()
             .instance()
@@ -114,57 +331,145 @@ mod test {
     use super::*;
     use soroban_sdk::{testutils::Address as _, Env, String};
 
+    fn setup_vault(
+        env: &Env,
+    ) -> (
+        SourceVaultClient<'_>,
+        Address,
+        token::Client<'_>,
+        token::StellarAssetClient<'_>,
+        Address,
+        Address,
+    ) {
+        let contract_id = env.register(SourceVault, ());
+        let client = SourceVaultClient::new(env, &contract_id);
+
+        let admin = Address::generate(env);
+        let token_contract = env.register_stellar_asset_contract_v2(admin);
+        let token_client = token::Client::new(env, &token_contract.address());
+        let token_admin = token::StellarAssetClient::new(env, &token_contract.address());
+
+        let relayer = Address::generate(env);
+        let owner = Address::generate(env);
+
+        client.initialize_with_owner(&token_contract.address(), &relayer, &owner);
+        (client, contract_id, token_client, token_admin, relayer, owner)
+    }
+
     #[test]
     fn test_initialize_and_deposit() {
         let env = Env::default();
         env.mock_all_auths();
 
-        let contract_id = env.register(SourceVault, ());
-        let client = SourceVaultClient::new(&env, &contract_id);
-
-        let admin = Address::generate(&env);
-        let token_contract = env.register_stellar_asset_contract_v2(admin.clone());
-        let token_client = token::Client::new(&env, &token_contract.address());
-        let token_admin = token::StellarAssetClient::new(&env, &token_contract.address());
-
-        let relayer = Address::generate(&env);
+        let (client, contract_id, token_client, token_admin, relayer, owner) = setup_vault(&env);
         let payer = Address::generate(&env);
 
-        // Mint 1,000 tokens to payer
-        token_admin.mint(&payer, &1000);
+        token_admin.mint(&payer, &1_000);
 
-        client.initialize(&token_contract.address(), &relayer);
-
-        assert_eq!(client.get_token(), token_contract.address());
         assert_eq!(client.get_relayer(), relayer);
+        assert_eq!(client.get_owner(), owner);
         assert_eq!(client.get_nonce(), 0);
+        assert!(!client.is_paused());
 
         let recipient = String::from_str(&env, "0xRecipientAddress");
         let nonce = client.deposit(&payer, &recipient, &500, &137);
 
         assert_eq!(nonce, 0);
         assert_eq!(client.get_nonce(), 1);
+        assert_eq!(client.get_total_deposited(), 500);
+        assert_eq!(client.get_balance(), 500);
         assert_eq!(token_client.balance(&payer), 500);
         assert_eq!(token_client.balance(&contract_id), 500);
+
+        let record = client.get_payment(&0);
+        assert_eq!(record.payer, payer);
+        assert_eq!(record.recipient, recipient);
+        assert_eq!(record.amount, 500);
+        assert_eq!(record.dest_chain_id, 137);
+        assert_eq!(record.nonce, 0);
     }
 
     #[test]
-    fn test_zero_amount_fails() {
+    fn test_pause_blocks_deposit() {
         let env = Env::default();
         env.mock_all_auths();
 
-        let contract_id = env.register(SourceVault, ());
-        let client = SourceVaultClient::new(&env, &contract_id);
-
-        let admin = Address::generate(&env);
-        let token_contract = env.register_stellar_asset_contract_v2(admin.clone());
-        let relayer = Address::generate(&env);
+        let (client, _contract_id, _token_client, token_admin, _relayer, _owner) =
+            setup_vault(&env);
         let payer = Address::generate(&env);
+        token_admin.mint(&payer, &1_000);
 
-        client.initialize(&token_contract.address(), &relayer);
+        client.pause();
+        assert!(client.is_paused());
 
-        let recipient = String::from_str(&env, "0xRecipientAddress");
-        let res = client.try_deposit(&payer, &recipient, &0, &137);
-        assert_eq!(res, Err(Ok(Error::ZeroAmount)));
+        let recipient = String::from_str(&env, "0xRecipient");
+        assert_eq!(
+            client.try_deposit(&payer, &recipient, &200, &84532),
+            Err(Ok(Error::ContractPaused))
+        );
+
+        client.unpause();
+        assert!(!client.is_paused());
+        assert_eq!(client.deposit(&payer, &recipient, &200, &84532), 0);
+    }
+
+    #[test]
+    fn test_sweep_and_insufficient_balance() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (client, _contract_id, token_client, token_admin, _relayer, _owner) =
+            setup_vault(&env);
+        let payer = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        token_admin.mint(&payer, &1_000);
+
+        let recipient = String::from_str(&env, "0xRecipient");
+        client.deposit(&payer, &recipient, &600, &133);
+
+        assert_eq!(
+            client.try_sweep(&treasury, &700),
+            Err(Ok(Error::InsufficientBalance))
+        );
+
+        client.sweep(&treasury, &400);
+        assert_eq!(token_client.balance(&treasury), 400);
+        assert_eq!(client.get_balance(), 200);
+    }
+
+    #[test]
+    fn test_validation_and_governance() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (client, _contract_id, _token_client, token_admin, _relayer, _owner) =
+            setup_vault(&env);
+        let payer = Address::generate(&env);
+        token_admin.mint(&payer, &1_000);
+
+        let recipient = String::from_str(&env, "0xRecipient");
+        let empty = String::from_str(&env, "");
+
+        assert_eq!(
+            client.try_deposit(&payer, &recipient, &0, &137),
+            Err(Ok(Error::ZeroAmount))
+        );
+        assert_eq!(
+            client.try_deposit(&payer, &empty, &100, &137),
+            Err(Ok(Error::InvalidRecipient))
+        );
+        assert_eq!(
+            client.try_deposit(&payer, &recipient, &100, &0),
+            Err(Ok(Error::InvalidChainId))
+        );
+        assert_eq!(client.try_get_payment(&99), Err(Ok(Error::PaymentNotFound)));
+
+        let new_relayer = Address::generate(&env);
+        client.set_relayer(&new_relayer);
+        assert_eq!(client.get_relayer(), new_relayer);
+
+        let new_owner = Address::generate(&env);
+        client.transfer_ownership(&new_owner);
+        assert_eq!(client.get_owner(), new_owner);
     }
 }

@@ -9,7 +9,7 @@ const steps = [
     number: "02",
     label: "Deposit",
     description:
-      "The relayer pulls your funds on Sepolia and pays the gas for you.",
+      "The relayer verifies your SEP-41 escrow in source_vault on Stellar.",
   },
   {
     number: "03",
@@ -21,7 +21,7 @@ const steps = [
     number: "04",
     label: "Receive",
     description:
-      "Funds land on HSK testnet in seconds, straight to your recipient's wallet.",
+      "Funds release from dest_pool on Stellar Soroban in seconds, straight to your recipient's wallet.",
   },
 ];
 

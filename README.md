@@ -61,10 +61,18 @@ cargo build --target wasm32-unknown-unknown --release
 ### Relayer Daemon
 ```bash
 cd relayer
-npm install
+npm ci
 cp .env.example .env
+npm test
 npm run dev
 ```
+
+Relayer endpoints:
+- `GET /health` — service status, uptime, and supported chain IDs
+- `POST /quote` — dry-run route & fee evaluation without executing a transfer
+- `POST /pay` — submit a cross-chain payment (supports `Idempotency-Key` header for safe retries)
+- `GET /payments` — list recent payments (filterable by `payer`, `recipient`, `state`, `limit`)
+- `GET /status/:id` — inspect a single payment's settlement status
 
 ### Frontend dApp
 ```bash
