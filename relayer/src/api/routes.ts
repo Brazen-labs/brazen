@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import {
+  getStellarNetwork,
   isStellarAddress,
+  STELLAR_DECIMALS,
   STELLAR_FUTURENET_CHAIN_ID,
   STELLAR_TESTNET_CHAIN_ID,
 } from "../chains/stellar.js";
-import { decideRoute, type PaymentRequest, type RouteDecision } from "../agent/router.js";
+import { decideRoute, DEST_CHAIN_ID, type PaymentRequest, type RouteDecision } from "../agent/router.js";
 import { explainRouteDecision } from "../agent/explain.js";
 import { submitDeposit, submitRelease } from "../services/relay.js";
 
@@ -286,6 +288,63 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
         res.status(500).json({ error: String(error) });
       }
     })();
+  });
+
+  router.get("/networks", (_req: Request, res: Response) => {
+    const sources = SUPPORTED_SOURCE_CHAIN_IDS.map((id) => {
+      const net = getStellarNetwork(id);
+      return {
+        chainId: net.chainId,
+        name: net.name,
+        rpcUrl: net.rpcUrl,
+        networkPassphrase: net.networkPassphrase,
+        explorerTxBaseUrl: net.explorerTxBaseUrl,
+        decimals: STELLAR_DECIMALS,
+      };
+    });
+    const destination = getStellarNetwork(DEST_CHAIN_ID);
+    res.json({
+      protocol: "stellar-soroban",
+      asset: "USDC",
+      decimals: STELLAR_DECIMALS,
+      sources,
+      destination: {
+        chainId: destination.chainId,
+        name: destination.name,
+        rpcUrl: destination.rpcUrl,
+        networkPassphrase: destination.networkPassphrase,
+        explorerTxBaseUrl: destination.explorerTxBaseUrl,
+      },
+    });
+  });
+
+  router.get("/stats", (_req: Request, res: Response) => {
+    let releasedCount = 0;
+    let failedCount = 0;
+    let pendingCount = 0;
+    let totalVolumeStroops = 0n;
+
+    for (const payment of paymentStatuses.values()) {
+      try {
+        totalVolumeStroops += BigInt(payment.amount);
+      } catch {}
+      if (payment.state === "released") releasedCount += 1;
+      else if (payment.state === "failed") failedCount += 1;
+      else pendingCount += 1;
+    }
+
+    res.json(
+      toJsonSafe({
+        totalPayments: paymentStatuses.size,
+        releasedCount,
+        failedCount,
+        pendingCount,
+        totalVolumeStroops,
+        decimals: STELLAR_DECIMALS,
+        supportedSourceChains: SUPPORTED_SOURCE_CHAIN_IDS,
+        destChainId: DEST_CHAIN_ID,
+      }),
+    );
   });
 
   router.get("/payments", (req: Request, res: Response) => {

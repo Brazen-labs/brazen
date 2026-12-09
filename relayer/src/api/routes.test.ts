@@ -261,6 +261,26 @@ describe("API routes", () => {
 
         const missingRes = await fetch(`${baseUrl}/status/does-not-exist`);
         assert.equal(missingRes.status, 404);
+
+        const statsRes = await fetch(`${baseUrl}/stats`);
+        assert.equal(statsRes.status, 200);
+        const statsJson = (await statsRes.json()) as {
+          totalPayments: number;
+          pendingCount: number;
+          totalVolumeStroops: string;
+        };
+        assert.equal(statsJson.totalPayments, 2);
+        assert.equal(statsJson.pendingCount, 2);
+        assert.equal(statsJson.totalVolumeStroops, "200000000");
+
+        const networksRes = await fetch(`${baseUrl}/networks`);
+        assert.equal(networksRes.status, 200);
+        const networksJson = (await networksRes.json()) as {
+          protocol: string;
+          sources: Array<{ chainId: number }>;
+        };
+        assert.equal(networksJson.protocol, "stellar-soroban");
+        assert.equal(networksJson.sources.length, 2);
       },
     );
   });
