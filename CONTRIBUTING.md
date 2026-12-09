@@ -73,15 +73,17 @@ brazen/
 │       ├── api/
 │       │   ├── routes.ts           # /quote, /pay (Idempotency-Key), /payments, /status/:id + ApiRouterDeps
 │       │   └── routes.test.ts      # Offline unit test suite (node:test + tsx)
-│       ├── chains/                 # Viem clients & contract instances (sepolia, baseSepolia, hsk)
-│       └── services/               # On-chain deposit (EIP-3009 / direct) & release submission
-├── frontend/                       # Next.js 16 + React 19 + Tailwind CSS v4 + Wagmi / RainbowKit
+│       ├── chains/
+│       │   └── stellar.ts          # Stellar Soroban JSON-RPC client, StrKey validation & stroop formatting
+│       └── services/               # Soroban source_vault deposit, dest_pool release & getEvents watchers
+├── frontend/                       # Next.js 16 + React 19 + Tailwind CSS v4 + Stellar Freighter Wallet
 │   ├── app/
 │   │   ├── page.tsx                # Landing page
-│   │   ├── bridge/page.tsx         # Interactive cross-chain bridge flow
-│   │   ├── dashboard/page.tsx      # Settlement & activity view
-│   │   └── components/             # BridgeWidget, ChainSelector, LiveStatsBar, etc.
-│   ├── lib/                        # Chain definitions (sepolia, baseSepolia, hskTestnet) & helpers
+│   │   ├── bridge/page.tsx         # Interactive Stellar Soroban settlement flow
+│   │   ├── dashboard/page.tsx      # Live Stellar settlement history & filters
+│   │   └── components/             # BridgeWidget, ChainSelector, WalletConnectButton, StatusTracker
+│   ├── lib/
+│   │   └── stellar.ts              # Stellar Testnet/Futurenet config, StrKey validation & stroop helpers
 │   └── scripts/
 │       └── install-x402-stubs.mjs  # Postinstall stub for unpublished @x402/* transitive deps
 ├── .github/
@@ -161,31 +163,34 @@ Copy `relayer/.env.example` to `relayer/.env` and populate the values:
 
 | Variable | Required | Default / Example | Purpose |
 | --- | --- | --- | --- |
-| `PRIVATE_KEY` | Yes | `0x...` | Relayer signer private key for submitting deposits & releases |
-| `SEPOLIA_RPC_URL` | Yes | `https://ethereum-sepolia-rpc.publicnode.com` | Ethereum Sepolia RPC URL |
-| `BASE_SEPOLIA_RPC_URL` | Yes | `https://sepolia.base.org` | Base Sepolia RPC URL |
-| `HSK_RPC_URL` | Yes | `https://testnet.hsk.xyz` | HSK Chain Testnet RPC URL |
-| `SOURCE_VAULT_ADDRESS` | Yes | `0x...` | Ethereum Sepolia `SourceVault` contract address |
-| `BASE_SEPOLIA_SOURCE_VAULT_ADDRESS` | Yes | `0x...` | Base Sepolia `SourceVault` contract address |
-| `DEST_POOL_ADDRESS` | Yes | `0x...` | HSK Testnet `DestPool` contract address |
-| `SEPOLIA_USDC_ADDRESS` | Yes | `0x...` | Ethereum Sepolia USDC token address |
-| `BASE_SEPOLIA_USDC_ADDRESS` | Yes | `0x...` | Base Sepolia USDC token address |
-| `HSK_TOKEN_ADDRESS` | Yes | `0x...` | HSK Testnet USDC token address |
-| `ANTHROPIC_API_KEY` | No | *(empty)* | Optional API key for AI-generated route explanations |
+| `STELLAR_TESTNET_RPC_URL` | Yes | `https://soroban-testnet.stellar.org` | Stellar Testnet Soroban RPC endpoint |
+| `STELLAR_TESTNET_PASSPHRASE` | No | `Test SDF Network ; September 2015` | Stellar Testnet network passphrase |
+| `STELLAR_FUTURENET_RPC_URL` | No | `https://rpc-futurenet.stellar.org` | Stellar Futurenet Soroban RPC endpoint |
+| `STELLAR_FUTURENET_PASSPHRASE` | No | `Test SDF Future Network ; October 2022` | Stellar Futurenet network passphrase |
+| `DEST_CHAIN_ID` | No | `1001` | Destination Stellar network (`1001` = Testnet, `1002` = Futurenet) |
+| `DEST_FEE_BPS` | No | `50` | Protocol fee in basis points (`50` = 0.50%) |
+| `SOURCE_VAULT_CONTRACT_ID` | Yes | `C...` | Deployed Stellar Testnet `source_vault` contract ID |
+| `FUTURENET_SOURCE_VAULT_CONTRACT_ID` | No | `C...` | Deployed Stellar Futurenet `source_vault` contract ID |
+| `DEST_POOL_CONTRACT_ID` | Yes | `C...` | Deployed Stellar `dest_pool` contract ID |
+| `STELLAR_USDC_CONTRACT_ID` | Yes | `C...` | SEP-41 USDC token contract ID |
+| `RELAYER_SECRET_KEY` | Yes | `S...` | Relayer Stellar secret key (never commit) |
+| `ANTHROPIC_API_KEY` | No | *(empty)* | Optional API key for AI-generated settlement explanations |
 | `PORT` | No | `3001` | HTTP listen port for the relayer API |
 
 ### Frontend (`frontend/.env.local`)
 
-Create `frontend/.env.local` for local dApp development:
+Copy `frontend/.env.example` to `frontend/.env.local`:
 
 | Variable | Required | Example | Purpose |
 | --- | --- | --- | --- |
-| `NEXT_PUBLIC_RELAYER_API_URL` | Yes | `http://localhost:3001` | Base URL of the relayer API |
-| `NEXT_PUBLIC_SOURCE_VAULT_ADDRESS` | Yes | `0x...` | Sepolia `SourceVault` contract address |
-| `NEXT_PUBLIC_SEPOLIA_USDC_ADDRESS` | Yes | `0x...` | Sepolia USDC contract address |
-| `NEXT_PUBLIC_BASE_SEPOLIA_SOURCE_VAULT_ADDRESS` | Yes | `0x...` | Base Sepolia `SourceVault` contract address |
-| `NEXT_PUBLIC_BASE_SEPOLIA_USDC_ADDRESS` | Yes | `0x...` | Base Sepolia USDC contract address |
-| `NEXT_PUBLIC_HSK_TOKEN_ADDRESS` | Yes | `0x...` | HSK Testnet USDC contract address |
+| `NEXT_PUBLIC_RELAYER_API_URL` | Yes | `http://localhost:3001` | Base URL of the Stellar relayer API |
+| `NEXT_PUBLIC_STELLAR_TESTNET_RPC_URL` | No | `https://soroban-testnet.stellar.org` | Stellar Testnet Soroban RPC URL |
+| `NEXT_PUBLIC_STELLAR_FUTURENET_RPC_URL` | No | `https://rpc-futurenet.stellar.org` | Stellar Futurenet Soroban RPC URL |
+| `NEXT_PUBLIC_DEST_CHAIN_ID` | No | `1001` | Destination Stellar network ID |
+| `NEXT_PUBLIC_SOURCE_VAULT_CONTRACT_ID` | No | `C...` | Stellar Testnet `source_vault` contract ID |
+| `NEXT_PUBLIC_FUTURENET_SOURCE_VAULT_CONTRACT_ID` | No | `C...` | Stellar Futurenet `source_vault` contract ID |
+| `NEXT_PUBLIC_DEST_POOL_CONTRACT_ID` | No | `C...` | Stellar `dest_pool` contract ID |
+| `NEXT_PUBLIC_STELLAR_USDC_CONTRACT_ID` | No | `C...` | SEP-41 USDC contract ID |
 
 ---
 
@@ -239,15 +244,15 @@ stellar contract optimize --wasm target/wasm32-unknown-unknown/release/brazen_de
 
 ### 7.2 Relayer & Routing API (`relayer/`)
 
-The relayer is an Express + TypeScript (ESM) service using `viem` for on-chain calls and Node's built-in `node:test` runner with `tsx` for zero-dependency offline unit tests.
+The relayer is an Express + TypeScript (ESM) service communicating with Stellar Soroban JSON-RPC (`src/chains/stellar.ts`) and tested with Node's built-in `node:test` runner + `tsx`.
 
 #### HTTP API Contract
 
 | Method & Path | Purpose | Status Codes |
 | --- | --- | --- |
-| `GET /health` | Service liveness, `uptimeSeconds`, `supportedSourceChains`, `destChainId` | `200` |
+| `GET /health` | Service liveness, `network: "stellar"`, `uptimeSeconds`, `supportedSourceChains` (`[1001, 1002]`), `destChainId` | `200` |
 | `POST /quote` | Dry-run route & fee calculation without executing a transfer | `200` (viable), `422` (unviable), `400` (invalid input) |
-| `POST /pay` | Submit a cross-chain payment (supports `Idempotency-Key` header) | `202` (accepted), `200` (idempotent replay), `409` (key reused with different payload), `422` (unviable), `400` (invalid input) |
+| `POST /pay` | Submit a Stellar settlement payment (supports `Idempotency-Key` header) | `202` (accepted), `200` (idempotent replay), `409` (key reused with different payload), `422` (unviable), `400` (invalid input) |
 | `GET /payments` | List recent payments (filterable by `payer`, `recipient`, `state`, `limit` up to 100) | `200` |
 | `GET /status/:id` | Inspect a single payment's current settlement state | `200`, `404` |
 
@@ -257,31 +262,31 @@ The relayer is an Express + TypeScript (ESM) service using `viem` for on-chain c
 # 1. Health check
 curl -s http://localhost:3001/health | jq
 
-# 2. Dry-run quote
+# 2. Dry-run quote (10 USDC = 100000000 stroops at 7 decimals)
 curl -s -X POST http://localhost:3001/quote \
   -H "Content-Type: application/json" \
   -d '{
-    "fromChainId": 84532,
-    "toChainId": 133,
-    "payer": "0x1111111111111111111111111111111111111111",
-    "recipient": "0x2222222222222222222222222222222222222222",
-    "amount": "10000000"
+    "fromChainId": 1001,
+    "toChainId": 1001,
+    "payer": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+    "recipient": "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+    "amount": "100000000"
   }' | jq
 
 # 3. Idempotent payment submission (safe to retry with the same Idempotency-Key)
 curl -s -X POST http://localhost:3001/pay \
   -H "Content-Type: application/json" \
-  -H "Idempotency-Key: 0x0123456789abcdef" \
+  -H "Idempotency-Key: stellar-pay-001" \
   -d '{
-    "fromChainId": 84532,
-    "toChainId": 133,
-    "payer": "0x1111111111111111111111111111111111111111",
-    "recipient": "0x2222222222222222222222222222222222222222",
-    "amount": "10000000"
+    "fromChainId": 1001,
+    "toChainId": 1001,
+    "payer": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+    "recipient": "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+    "amount": "100000000"
   }' | jq
 
 # 4. List recent payments filtered by recipient
-curl -s "http://localhost:3001/payments?recipient=0x2222222222222222222222222222222222222222&limit=10" | jq
+curl -s "http://localhost:3001/payments?recipient=GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB&limit=10" | jq
 ```
 
 #### Relayer Engineering Standards
@@ -303,12 +308,12 @@ npm test         # Run offline unit tests (node --import tsx --test src/**/*.tes
 
 ### 7.3 Web Frontend (`frontend/`)
 
-Built with **Next.js 16 (App Router + Turbopack)**, **React 19**, **Tailwind CSS v4**, **Wagmi v2**, **Viem**, and **RainbowKit**.
+Built with **Next.js 16 (App Router + Turbopack)**, **React 19**, **Tailwind CSS v4**, and a native **Stellar Freighter Wallet** provider (`app/providers.tsx` + `lib/stellar.ts`).
 
 #### Frontend Engineering Standards
-- **Client vs. Server Components:** Keep static marketing/layout components as Server Components and isolate wallet/form interactivity inside `"use client"` components (e.g., `app/components/BridgeWidget.tsx`).
-- **Idempotent Bridge Submissions:** Always send `"Idempotency-Key": nonce` when calling `POST /pay`, and treat both `202` (accepted) and `200` (replayed) as valid submission responses.
-- **Defensive Config & Wallet Checks:** Guard against missing `NEXT_PUBLIC_*` env vars, wrong wallet chain IDs, and declined signatures with clear inline UI feedback rather than uncaught exceptions.
+- **Client vs. Server Components:** Keep static marketing/layout components as Server Components and isolate Stellar wallet/form interactivity inside `"use client"` components (e.g., `app/components/BridgeWidget.tsx`).
+- **Idempotent Settlement Submissions:** Always send an `Idempotency-Key` header when calling `POST /pay`, and treat both `202` (accepted) and `200` (replayed) as valid submission responses.
+- **Stellar Address & Stroop Validation:** Validate `G...` / `C...` StrKey addresses with `isStellarAddress` and parse 7-decimal stroops with `parseStroops` from `lib/stellar.ts`.
 - **Zero Lint or Type Errors:** Both `npm run lint` (ESLint) and `npm run build` (TypeScript + Next.js production build) must succeed cleanly.
 
 #### Frontend Commands
@@ -430,8 +435,8 @@ Before opening or updating a PR, verify every applicable item:
 | `cargo test` modifies files in `contracts/*/test_snapshots/` | Soroban SDK automatically updates ledger snapshots when storage keys or test sequences change | Review the snapshot diff to confirm expected storage/event changes, then stage and commit the updated snapshots. |
 | `frontend` build fails with `Cannot find module '@x402/...'` | `postinstall` script was skipped (e.g., `--ignore-scripts`) | Run `cd frontend && node scripts/install-x402-stubs.mjs` or re-run `npm ci`. |
 | `npm ci` in `frontend/` logs React 19 peer dependency warnings for `use-sync-external-store` | Transitive dependency (`valtio`) declares `react <= 18` peer range | Expected warning under React 19; safe to ignore as long as `npm run lint` and `npm run build` pass. |
-| `relayer` throws `Missing env var: SEPOLIA_RPC_URL` on import during tests | `src/chains/*.ts` validates env vars at module load time | Set deterministic test-only env vars before dynamically importing route/chain modules (see `relayer/src/api/routes.test.ts`). |
-| Wallet signing fails in `/bridge` | Connected wallet is on the wrong chain or `NEXT_PUBLIC_RELAYER_API_URL` is unset | Switch wallet to Sepolia (`11155111`) or Base Sepolia (`84532`) and verify `frontend/.env.local`. |
+| `relayer` rejects `payer` or `recipient` with `400` | Address is not a 56-character Stellar StrKey (`G...` or `C...`) | Pass valid Stellar public keys or contract IDs (e.g., `G...` / `C...`), not `0x...` EVM addresses. |
+| Wallet connection fails in `/bridge` | Freighter extension not installed or `NEXT_PUBLIC_RELAYER_API_URL` is unset | Install Freighter or paste a Stellar Testnet `G...` public key in the Connect Stellar popover, and verify `frontend/.env.local`. |
 
 ---
 
