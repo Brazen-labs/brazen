@@ -246,6 +246,10 @@ export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
       setFormError("Bridge is misconfigured: missing contract addresses.");
       return;
     }
+    if (!RELAYER_API_URL) {
+      setFormError("Bridge is misconfigured: missing relayer API URL.");
+      return;
+    }
 
     const validAfter = BigInt(0);
     const validBefore = BigInt(Math.floor(Date.now() / 1000) + 3600);
@@ -279,7 +283,10 @@ export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
 
       const response = await fetch(`${RELAYER_API_URL}/pay`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": nonce,
+        },
         body: JSON.stringify({
           fromChainId: ACTIVE_CHAIN_ID,
           toChainId: HSK_CHAIN_ID,
@@ -297,7 +304,7 @@ export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
         }),
       });
 
-      if (response.status !== 202) {
+      if (response.status !== 202 && response.status !== 200) {
         let message = `Relayer rejected the request (${response.status}).`;
         try {
           const body = await response.json();
