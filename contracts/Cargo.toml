@@ -3,7 +3,7 @@ resolver = "2"
 members = ["source_vault", "dest_pool"]
 
 [workspace.dependencies]
-soroban-sdk = "27.0.5"
+soroban-sdk = "30.0.0"
 
 [profile.release]
 opt-level = "z"
