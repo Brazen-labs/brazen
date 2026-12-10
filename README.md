@@ -102,6 +102,7 @@ npm run dev
 | [docs/SMART_CONTRACTS.md](docs/SMART_CONTRACTS.md) | Smart contract specifications and Stellar network configurations |
 | [docs/TECH_STACK.md](docs/TECH_STACK.md) | Tools and frameworks used across the stack |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Protocol roadmap and milestones |
+| [docs/openapi.yaml](docs/openapi.yaml) | OpenAPI 3.1 specification for the Relayer HTTP API |
 
 ---
 

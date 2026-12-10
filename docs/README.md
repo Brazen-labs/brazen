@@ -15,4 +15,5 @@ Welcome to the Brazen protocol documentation. Brazen provides fast, deterministi
 | [CONTRIBUTING_GUIDE.md](CONTRIBUTING_GUIDE.md) | Local Stellar standalone sandbox and CLI workflow |
 | [MAINNET_CHECKLIST.md](MAINNET_CHECKLIST.md) | Security and operational gate before Stellar Mainnet launch |
 | [ROADMAP.md](ROADMAP.md) | Protocol milestones and upcoming work |
+| [openapi.yaml](openapi.yaml) | OpenAPI 3.1 specification for the Stellar Relayer HTTP API |
 | [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) | Typography, color tokens, and UI component conventions |

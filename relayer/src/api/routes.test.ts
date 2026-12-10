@@ -15,6 +15,7 @@ import {
 } from "../chains/stellar.js";
 import { computeFee, type RouteDecision } from "../agent/router.js";
 import { FilePaymentStore } from "../services/store.js";
+import { createRateLimiter } from "./rate-limit.js";
 import {
   createApiRouter,
   payloadFingerprint,
@@ -347,6 +348,32 @@ describe("API routes", () => {
       );
     } finally {
       rmSync(storeFile, { force: true });
+    }
+  });
+
+  it("rate limiter allows requests within limit and returns 429 with Retry-After when exceeded", async () => {
+    const app = express();
+    app.use(createRateLimiter({ max: 2, windowMs: 60_000 }));
+    app.get("/ping", (_req, res) => res.json({ ok: true }));
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const r1 = await fetch(`${baseUrl}/ping`);
+      const r2 = await fetch(`${baseUrl}/ping`);
+      const r3 = await fetch(`${baseUrl}/ping`);
+
+      assert.equal(r1.status, 200);
+      assert.equal(r2.status, 200);
+      assert.equal(r3.status, 429);
+      assert.ok(Number(r3.headers.get("retry-after")) >= 1);
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        server.close((err) => (err ? reject(err) : resolve())),
+      );
     }
   });
 });

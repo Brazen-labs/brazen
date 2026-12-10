@@ -1,6 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import { createApiRouter, SUPPORTED_SOURCE_CHAIN_IDS } from "./api/routes.js";
+import { createRateLimiter } from "./api/rate-limit.js";
 import { DEST_CHAIN_ID } from "./agent/router.js";
 import { FilePaymentStore, MemoryPaymentStore } from "./services/store.js";
 import {
@@ -33,6 +34,10 @@ app.get("/health", (_req, res) => {
     destChainId: DEST_CHAIN_ID,
   });
 });
+
+const rateLimitMax = Number(process.env.RATE_LIMIT_MAX ?? 120);
+const rateLimitWindowMs = Number(process.env.RATE_LIMIT_WINDOW_MS ?? 60_000);
+app.use(createRateLimiter({ max: rateLimitMax, windowMs: rateLimitWindowMs }));
 
 const store = process.env.PAYMENT_STORE_PATH
   ? new FilePaymentStore(process.env.PAYMENT_STORE_PATH)
