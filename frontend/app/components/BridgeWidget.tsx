@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useStellarWallet } from "@/app/providers";
 import {
   formatStroops,
@@ -19,6 +19,15 @@ const BRIDGE_FEE_BPS = BigInt(50);
 
 type SubmitPhase = "idle" | "submitting";
 
+interface LiveQuoteDecision {
+  viable: boolean;
+  reason?: string;
+  feeBps: number;
+  feeAmount: string;
+  payoutAmount: string;
+  estimatedSeconds: number;
+}
+
 interface BridgeWidgetProps {
   onSubmitted?: (paymentId: string) => void;
 }
@@ -32,6 +41,7 @@ export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
   const [phase, setPhase] = useState<SubmitPhase>("idle");
   const [formError, setFormError] = useState<string | null>(null);
   const [sourceChain, setSourceChain] = useState<StellarSourceNetwork>("stellarTestnet");
+  const [liveQuote, setLiveQuote] = useState<LiveQuoteDecision | null>(null);
 
   const activeNetwork = STELLAR_NETWORKS[sourceChain];
 
@@ -48,12 +58,58 @@ export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
     return parseStroops(amount, STELLAR_DECIMALS);
   }, [amount]);
 
-  const feeStroops =
-    amountStroops !== null ? (amountStroops * BRIDGE_FEE_BPS) / BigInt(10_000) : null;
-  const payoutStroops =
-    amountStroops !== null && feeStroops !== null ? amountStroops - feeStroops : null;
-
   const recipientIsValid = recipient.length > 0 && isStellarAddress(recipient);
+
+  useEffect(() => {
+    if (!RELAYER_API_URL || !publicKey || amountStroops === null || !recipientIsValid) {
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`${RELAYER_API_URL}/quote`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            fromChainId: activeNetwork.chainId,
+            toChainId: DEST_CHAIN_ID,
+            payer: publicKey,
+            recipient: recipient.trim(),
+            amount: amountStroops.toString(),
+          }),
+        });
+        if (!res.ok && res.status !== 422) return;
+        const json = (await res.json()) as { decision?: LiveQuoteDecision };
+        if (!cancelled && json.decision) {
+          setLiveQuote(json.decision);
+        }
+      } catch {
+        // Keep local fee estimate when relayer is unreachable.
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [activeNetwork.chainId, amountStroops, publicKey, recipient, recipientIsValid]);
+
+  const effectiveQuote =
+    RELAYER_API_URL && publicKey && amountStroops !== null && recipientIsValid ? liveQuote : null;
+
+  const feeStroops =
+    effectiveQuote !== null
+      ? BigInt(effectiveQuote.feeAmount)
+      : amountStroops !== null
+        ? (amountStroops * BRIDGE_FEE_BPS) / BigInt(10_000)
+        : null;
+  const payoutStroops =
+    effectiveQuote !== null
+      ? BigInt(effectiveQuote.payoutAmount)
+      : amountStroops !== null && feeStroops !== null
+        ? amountStroops - feeStroops
+        : null;
+  const feeBpsDisplay = effectiveQuote ? (effectiveQuote.feeBps / 100).toFixed(2) : "0.50";
   const isBusy = phase !== "idle";
 
   const canSubmit =
@@ -172,15 +228,30 @@ export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
         {amountStroops !== null && payoutStroops !== null && feeStroops !== null && (
           <div className="rounded-xl bg-badge-bg px-4 py-3">
             <div className="flex items-center justify-between gap-3">
-              <span className="text-base font-medium text-ink">Recipient receives</span>
+              <span className="text-base font-medium text-ink">
+                Recipient receives
+                {effectiveQuote ? (
+                  <span className="ml-2 rounded-full bg-white px-2 py-0.5 text-xs font-medium text-accent">
+                    Live quote
+                  </span>
+                ) : null}
+              </span>
               <span className="text-base font-semibold text-ink">
                 {formatStroops(payoutStroops, STELLAR_DECIMALS)} USDC
               </span>
             </div>
             <p className="mt-1 text-sm text-body">
-              via Stellar Soroban · Protocol fee (0.5%):{" "}
+              via Stellar Soroban · Protocol fee ({feeBpsDisplay}%):{" "}
               {formatStroops(feeStroops, STELLAR_DECIMALS)} USDC
+              {effectiveQuote && effectiveQuote.viable
+                ? ` · ~${effectiveQuote.estimatedSeconds}s`
+                : ""}
             </p>
+            {effectiveQuote && !effectiveQuote.viable && (
+              <p className="mt-1.5 text-sm font-medium text-accent">
+                Route currently unavailable: {effectiveQuote.reason ?? "Insufficient liquidity"}
+              </p>
+            )}
           </div>
         )}
 
