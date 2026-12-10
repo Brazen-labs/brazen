@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Brazen-labs/brazen/actions/workflows/ci.yml/badge.svg)](https://github.com/Brazen-labs/brazen/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Soroban SDK](https://img.shields.io/badge/Soroban%20SDK-v27-orange.svg)](https://soroban.stellar.org/)
+[![Soroban SDK](https://img.shields.io/badge/Soroban%20SDK-v30-orange.svg)](https://soroban.stellar.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 [![Contributor Covenant](https://img.shields.io/badge/Contributor%20Covenant-2.1-4baaaa.svg)](CODE_OF_CONDUCT.md)
 

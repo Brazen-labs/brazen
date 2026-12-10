@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
+### Added
+- **Relayer Persistent Store (`relayer/src/services/store.ts`):** Pluggable `PaymentStore` interface with atomic `FilePaymentStore` (configured via `PAYMENT_STORE_PATH`) so settlement statuses and `Idempotency-Key` records survive relayer restarts, plus unit tests (12/12 passing).
+- **Live Quote Preview (`frontend/app/components/BridgeWidget.tsx`):** Debounced live `POST /quote` integration displaying real-time protocol fee, net payout, estimated finality, and pool viability warnings with automatic offline fallback.
+- **Freighter XDR Signing (`frontend/app/providers.tsx`):** Added `signTransaction(xdr, networkPassphrase)` to the Stellar wallet provider.
+
+### Changed
+- Upgraded `soroban-sdk` to `30.0.0`, `next` & `eslint-config-next` to `16.5.0` (0 frontend npm audit vulnerabilities), `@anthropic-ai/sdk` to `1.17.0`, and `actions/setup-node` to `v7`.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added
@@ -24,5 +34,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - GitHub Actions CI workflow (`.github/workflows/ci.yml`) running `cargo test`, `cargo clippy --all-targets -- -D warnings`, relayer `build` + `test`, and frontend `lint` + `build`.
   - Comprehensive `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `SUPPORT.md`, `LICENSE` (MIT), Dependabot config, `CODEOWNERS`, and `.editorconfig`.
 
-[Unreleased]: https://github.com/Brazen-labs/brazen/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Brazen-labs/brazen/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Brazen-labs/brazen/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Brazen-labs/brazen/releases/tag/v0.1.0
