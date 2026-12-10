@@ -1,6 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import express from "express";
 
@@ -11,6 +14,7 @@ import {
   STELLAR_TESTNET_CHAIN_ID,
 } from "../chains/stellar.js";
 import { computeFee, type RouteDecision } from "../agent/router.js";
+import { FilePaymentStore } from "../services/store.js";
 import {
   createApiRouter,
   payloadFingerprint,
@@ -283,5 +287,66 @@ describe("API routes", () => {
         assert.equal(networksJson.sources.length, 2);
       },
     );
+  });
+
+  it("FilePaymentStore persists payments and idempotency keys across restarts", async () => {
+    const storeFile = join(tmpdir(), `brazen-store-test-${Date.now()}.json`);
+    try {
+      const store1 = new FilePaymentStore(storeFile);
+      let firstId = "";
+
+      await withServer(
+        {
+          store: store1,
+          decideRoute: async () => mockViableDecision(),
+          executePayment: async () => {},
+        },
+        async (baseUrl) => {
+          const res = await fetch(`${baseUrl}/pay`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Idempotency-Key": "persist-key-1",
+            },
+            body: JSON.stringify(BASE_PAYLOAD),
+          });
+          assert.equal(res.status, 202);
+          const body = (await res.json()) as { id: string };
+          firstId = body.id;
+        },
+      );
+
+      // Simulate relayer restart by loading a brand-new FilePaymentStore from the same path
+      const store2 = new FilePaymentStore(storeFile);
+      await withServer(
+        {
+          store: store2,
+          decideRoute: async () => mockViableDecision(),
+          executePayment: async () => {},
+        },
+        async (baseUrl) => {
+          const statusRes = await fetch(`${baseUrl}/status/${firstId}`);
+          assert.equal(statusRes.status, 200);
+          const status = (await statusRes.json()) as { id: string; payer: string };
+          assert.equal(status.id, firstId);
+          assert.equal(status.payer, VALID_PAYER);
+
+          const replayRes = await fetch(`${baseUrl}/pay`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Idempotency-Key": "persist-key-1",
+            },
+            body: JSON.stringify(BASE_PAYLOAD),
+          });
+          assert.equal(replayRes.status, 200);
+          const replay = (await replayRes.json()) as { id: string; replayed: boolean };
+          assert.equal(replay.id, firstId);
+          assert.equal(replay.replayed, true);
+        },
+      );
+    } finally {
+      rmSync(storeFile, { force: true });
+    }
   });
 });

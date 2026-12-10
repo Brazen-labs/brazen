@@ -2,6 +2,7 @@ import "dotenv/config";
 import express from "express";
 import { createApiRouter, SUPPORTED_SOURCE_CHAIN_IDS } from "./api/routes.js";
 import { DEST_CHAIN_ID } from "./agent/router.js";
+import { FilePaymentStore, MemoryPaymentStore } from "./services/store.js";
 import {
   watchStellarDestPoolReleases,
   watchStellarFuturenetDeposits,
@@ -33,7 +34,11 @@ app.get("/health", (_req, res) => {
   });
 });
 
-app.use(createApiRouter());
+const store = process.env.PAYMENT_STORE_PATH
+  ? new FilePaymentStore(process.env.PAYMENT_STORE_PATH)
+  : new MemoryPaymentStore();
+
+app.use(createApiRouter({ store }));
 
 const port = Number(process.env.PORT ?? 3001);
 

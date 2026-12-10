@@ -7,6 +7,10 @@ interface FreighterApi {
   isConnected?: () => Promise<boolean | { isConnected: boolean }>;
   requestAccess?: () => Promise<string | { address: string; error?: string }>;
   getPublicKey?: () => Promise<string>;
+  signTransaction?: (
+    xdr: string,
+    opts?: { networkPassphrase?: string; address?: string },
+  ) => Promise<string | { signedTxXdr: string; error?: string }>;
 }
 
 declare global {
@@ -25,6 +29,7 @@ interface StellarWalletContextValue {
   connectManual: (address: string) => void;
   disconnect: () => void;
   setNetworkChainId: (chainId: number) => void;
+  signTransaction: (xdr: string, networkPassphrase?: string) => Promise<string>;
 }
 
 const StellarWalletContext = createContext<StellarWalletContextValue | null>(null);
@@ -94,6 +99,24 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     setError(null);
   }, []);
 
+  const signTransaction = useCallback(
+    async (xdr: string, networkPassphrase = "Test SDF Network ; September 2015"): Promise<string> => {
+      const api = typeof window !== "undefined" ? window.freighterApi : undefined;
+      if (!api?.signTransaction) {
+        throw new Error("Freighter extension with signTransaction is required to sign Soroban XDR.");
+      }
+      const res = await api.signTransaction(xdr, {
+        networkPassphrase,
+        address: publicKey ?? undefined,
+      });
+      if (typeof res === "string") return res;
+      if (res.error) throw new Error(res.error);
+      if (!res.signedTxXdr) throw new Error("Freighter returned an empty signed XDR.");
+      return res.signedTxXdr;
+    },
+    [publicKey],
+  );
+
   return (
     <StellarWalletContext.Provider
       value={{
@@ -106,6 +129,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
         connectManual,
         disconnect,
         setNetworkChainId,
+        signTransaction,
       }}
     >
       {children}
