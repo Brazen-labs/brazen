@@ -1,0 +1,406 @@
+openapi: 3.1.0
+info:
+  title: Brazen Stellar Soroban Relayer API
+  version: 0.2.0
+  description: >
+    Deterministic HTTP settlement API for Brazen on Stellar Soroban. Supports
+    human dApp settlements and programmatic autonomous agent-to-agent USDC
+    payments with Idempotency-Key protection.
+  license:
+    name: MIT
+    url: https://github.com/Brazen-labs/brazen/blob/main/LICENSE
+
+servers:
+  - url: http://localhost:3001
+    description: Local development relayer
+
+paths:
+  /health:
+    get:
+      summary: Service health and network metadata
+      operationId: getHealth
+      responses:
+        "200":
+          description: Relayer is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, network, uptimeSeconds, supportedSourceChains, destChainId]
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  network:
+                    type: string
+                    example: stellar
+                  uptimeSeconds:
+                    type: integer
+                    example: 342
+                  supportedSourceChains:
+                    type: array
+                    items:
+                      type: integer
+                    example: [1001, 1002]
+                  destChainId:
+                    type: integer
+                    example: 1001
+
+  /networks:
+    get:
+      summary: Machine-readable directory of supported Stellar Soroban networks
+      operationId: getNetworks
+      responses:
+        "200":
+          description: Supported Stellar source and destination networks
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  protocol:
+                    type: string
+                    example: stellar-soroban
+                  asset:
+                    type: string
+                    example: USDC
+                  decimals:
+                    type: integer
+                    example: 7
+                  sources:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/StellarNetwork"
+                  destination:
+                    $ref: "#/components/schemas/StellarNetwork"
+
+  /stats:
+    get:
+      summary: Live settlement counts and total volume
+      operationId: getStats
+      responses:
+        "200":
+          description: Aggregated settlement statistics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  totalPayments:
+                    type: integer
+                  releasedCount:
+                    type: integer
+                  failedCount:
+                    type: integer
+                  pendingCount:
+                    type: integer
+                  totalVolumeStroops:
+                    type: string
+                    description: Stringified integer in 7-decimal stroops
+                  decimals:
+                    type: integer
+                    example: 7
+                  supportedSourceChains:
+                    type: array
+                    items:
+                      type: integer
+                  destChainId:
+                    type: integer
+
+  /quote:
+    post:
+      summary: Dry-run route and fee evaluation
+      operationId: postQuote
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PayRequest"
+      responses:
+        "200":
+          description: Route is viable
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  decision:
+                    $ref: "#/components/schemas/RouteDecision"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          description: Route is currently not viable (e.g. InsufficientLiquidity or PoolPaused)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  decision:
+                    $ref: "#/components/schemas/RouteDecision"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /pay:
+    post:
+      summary: Submit a Stellar Soroban settlement payment
+      operationId: postPay
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Unique client key for safe retries (returns 200 replay on match, 409 on payload mismatch)
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PayRequest"
+      responses:
+        "202":
+          description: Payment accepted for settlement
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, decision]
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  decision:
+                    $ref: "#/components/schemas/RouteDecision"
+        "200":
+          description: Idempotent replay of a previously accepted payment
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, decision, replayed]
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  decision:
+                    $ref: "#/components/schemas/RouteDecision"
+                  replayed:
+                    type: boolean
+                    example: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          description: Idempotency-Key reused with a different payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Route not viable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /payments:
+    get:
+      summary: List recent settlement payments
+      operationId: listPayments
+      parameters:
+        - name: payer
+          in: query
+          schema:
+            type: string
+        - name: recipient
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+            enum: [pending_deposit, deposit_confirmed, released, failed]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: Filtered list of payments
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PaymentStatus"
+                  total:
+                    type: integer
+
+  /status/{id}:
+    get:
+      summary: Fetch a single payment's settlement status
+      operationId: getPaymentStatus
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Payment status object
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentStatus"
+        "404":
+          description: Payment ID not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+components:
+  responses:
+    BadRequest:
+      description: Validation error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    TooManyRequests:
+      description: Rate limit exceeded
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    StellarNetwork:
+      type: object
+      properties:
+        chainId:
+          type: integer
+          example: 1001
+        name:
+          type: string
+          example: Stellar Testnet
+        rpcUrl:
+          type: string
+          example: https://soroban-testnet.stellar.org
+        networkPassphrase:
+          type: string
+          example: "Test SDF Network ; September 2015"
+        explorerTxBaseUrl:
+          type: string
+          example: https://stellar.expert/explorer/testnet/tx/
+        decimals:
+          type: integer
+          example: 7
+
+    PayRequest:
+      type: object
+      required: [fromChainId, toChainId, payer, recipient, amount]
+      properties:
+        fromChainId:
+          type: integer
+          enum: [1001, 1002]
+          description: 1001 = Stellar Testnet, 1002 = Stellar Futurenet
+        toChainId:
+          type: integer
+          example: 1001
+        payer:
+          type: string
+          pattern: "^[GC][A-Z2-7]{55}$"
+          example: GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
+        recipient:
+          type: string
+          pattern: "^[GC][A-Z2-7]{55}$"
+          example: GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
+        amount:
+          type: string
+          description: Positive integer in 7-decimal stroops (e.g. 100000000 = 10 USDC)
+          example: "100000000"
+        signedXdr:
+          type: string
+          description: Optional base64 signed Soroban transaction XDR
+
+    RouteDecision:
+      type: object
+      properties:
+        viable:
+          type: boolean
+        reason:
+          type: string
+        feeBps:
+          type: integer
+          example: 50
+        feeAmount:
+          type: string
+          example: "500000"
+        payoutAmount:
+          type: string
+          example: "99500000"
+        sourceLedgerSequence:
+          type: integer
+        destLedgerSequence:
+          type: integer
+        destPoolBalance:
+          type: string
+        destPoolPaused:
+          type: boolean
+        estimatedSeconds:
+          type: integer
+          example: 5
+
+    PaymentStatus:
+      type: object
+      required: [id, state, payer, recipient, amount, fromChainId, toChainId, createdAt]
+      properties:
+        id:
+          type: string
+        state:
+          type: string
+          enum: [pending_deposit, deposit_confirmed, released, failed]
+        payer:
+          type: string
+        recipient:
+          type: string
+        amount:
+          type: string
+        fromChainId:
+          type: integer
+        toChainId:
+          type: integer
+        createdAt:
+          type: integer
+        sourceTxHash:
+          type: string
+        destTxHash:
+          type: string
+        explanation:
+          type: string
+        error:
+          type: string
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        retryAfterSeconds:
+          type: integer
