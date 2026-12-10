@@ -10,6 +10,7 @@ import {
 import { decideRoute, DEST_CHAIN_ID, type PaymentRequest, type RouteDecision } from "../agent/router.js";
 import { explainRouteDecision } from "../agent/explain.js";
 import { submitDeposit, submitRelease } from "../services/relay.js";
+import { MemoryPaymentStore, type PaymentStore } from "../services/store.js";
 
 export interface PayRequestBody {
   fromChainId: number;
@@ -70,19 +71,13 @@ export type PaymentStatus =
 export interface ApiRouterDeps {
   decideRoute?: (request: PaymentRequest) => Promise<RouteDecision>;
   executePayment?: (id: string, body: PayRequestBody, decision: RouteDecision) => Promise<void>;
-}
-
-interface IdempotencyRecord {
-  id: string;
-  fingerprint: string;
-  decision: RouteDecision;
+  store?: PaymentStore;
 }
 
 export const SUPPORTED_SOURCE_CHAIN_IDS = [
   STELLAR_TESTNET_CHAIN_ID,
   STELLAR_FUTURENET_CHAIN_ID,
 ];
-const MAX_STORED_PAYMENTS = 1000;
 
 export function toJsonSafe(value: unknown): unknown {
   return JSON.parse(JSON.stringify(value, (_key, v) => (typeof v === "bigint" ? v.toString() : v)));
@@ -130,17 +125,8 @@ export function validatePayRequest(body: Partial<PayRequestBody>): string | null
 
 export function createApiRouter(deps: ApiRouterDeps = {}): Router {
   const router = Router();
-  const paymentStatuses = new Map<string, PaymentStatus>();
-  const idempotencyRecords = new Map<string, IdempotencyRecord>();
+  const store = deps.store ?? new MemoryPaymentStore();
   const routeDecider = deps.decideRoute ?? decideRoute;
-
-  function recordPayment(status: PaymentStatus) {
-    if (paymentStatuses.size >= MAX_STORED_PAYMENTS && !paymentStatuses.has(status.id)) {
-      const oldestKey = paymentStatuses.keys().next().value;
-      if (oldestKey) paymentStatuses.delete(oldestKey);
-    }
-    paymentStatuses.set(status.id, status);
-  }
 
   async function defaultRunDepositAndRelease(
     id: string,
@@ -160,9 +146,9 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
         signedXdr: body.signedXdr,
       });
 
-      const current = paymentStatuses.get(id);
+      const current = store.getPayment(id);
       if (current) {
-        paymentStatuses.set(id, { ...current, state: "deposit_confirmed", sourceTxHash });
+        store.setPayment({ ...current, state: "deposit_confirmed", sourceTxHash });
       }
 
       const { txHash: destTxHash } = await submitRelease(
@@ -173,9 +159,9 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
       );
       const explanation = await explainRouteDecision(decision);
 
-      const afterDeposit = paymentStatuses.get(id);
+      const afterDeposit = store.getPayment(id);
       if (afterDeposit) {
-        paymentStatuses.set(id, {
+        store.setPayment({
           ...afterDeposit,
           state: "released",
           sourceTxHash,
@@ -184,9 +170,9 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
         });
       }
     } catch (error) {
-      const current = paymentStatuses.get(id);
+      const current = store.getPayment(id);
       if (current) {
-        paymentStatuses.set(id, { ...current, state: "failed", error: String(error) });
+        store.setPayment({ ...current, state: "failed", error: String(error) });
       }
     }
   }
@@ -231,7 +217,7 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
     const fingerprint = payloadFingerprint(payload);
 
     if (rawKey) {
-      const existing = idempotencyRecords.get(rawKey);
+      const existing = store.getIdempotency(rawKey);
       if (existing) {
         if (existing.fingerprint !== fingerprint) {
           res.status(409).json({
@@ -266,7 +252,7 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
         }
 
         const id = randomUUID();
-        recordPayment({
+        store.setPayment({
           id,
           state: "pending_deposit",
           payer: payload.payer,
@@ -278,7 +264,7 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
         });
 
         if (rawKey) {
-          idempotencyRecords.set(rawKey, { id, fingerprint, decision });
+          store.setIdempotency(rawKey, { id, fingerprint, decision });
         }
 
         res.status(202).json(toJsonSafe({ id, decision }));
@@ -324,7 +310,8 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
     let pendingCount = 0;
     let totalVolumeStroops = 0n;
 
-    for (const payment of paymentStatuses.values()) {
+    const allPayments = store.listPayments();
+    for (const payment of allPayments) {
       try {
         totalVolumeStroops += BigInt(payment.amount);
       } catch {}
@@ -335,7 +322,7 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
 
     res.json(
       toJsonSafe({
-        totalPayments: paymentStatuses.size,
+        totalPayments: allPayments.length,
         releasedCount,
         failedCount,
         pendingCount,
@@ -354,7 +341,7 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
     const rawLimit = Number(req.query.limit ?? 50);
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 100) : 50;
 
-    let items = Array.from(paymentStatuses.values()).sort((a, b) => b.createdAt - a.createdAt);
+    let items = store.listPayments().sort((a, b) => b.createdAt - a.createdAt);
     if (payerFilter) items = items.filter((p) => p.payer === payerFilter);
     if (recipientFilter) items = items.filter((p) => p.recipient === recipientFilter);
     if (stateFilter) items = items.filter((p) => p.state === stateFilter);
@@ -363,7 +350,7 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
   });
 
   router.get("/status/:id", (req: Request, res: Response) => {
-    const status = paymentStatuses.get(req.params.id);
+    const status = store.getPayment(req.params.id);
     if (!status) {
       res.status(404).json({ error: `No payment found with id ${req.params.id}` });
       return;
