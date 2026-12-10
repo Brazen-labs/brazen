@@ -31,6 +31,7 @@ export default function DashboardPage() {
   const [rows, setRows] = useState<PaymentItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterMode>("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [refreshTick, setRefreshTick] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -73,12 +74,68 @@ export default function DashboardPage() {
 
   const filteredRows = useMemo(() => {
     if (!rows) return null;
-    if (filter === "all") return rows;
+    const query = searchQuery.trim().toLowerCase();
     return rows.filter((row) => {
-      const isSelf = row.payer === row.recipient;
-      return filter === "self" ? isSelf : !isSelf;
+      if (filter !== "all") {
+        const isSelf = row.payer === row.recipient;
+        if (filter === "self" && !isSelf) return false;
+        if (filter === "third-party" && isSelf) return false;
+      }
+      if (query) {
+        return (
+          row.payer.toLowerCase().includes(query) ||
+          row.recipient.toLowerCase().includes(query) ||
+          row.id.toLowerCase().includes(query)
+        );
+      }
+      return true;
     });
-  }, [rows, filter]);
+  }, [rows, filter, searchQuery]);
+
+  function handleExportCsv() {
+    if (!filteredRows || filteredRows.length === 0) return;
+    const header = [
+      "id",
+      "network",
+      "payer",
+      "recipient",
+      "type",
+      "amount_usdc",
+      "state",
+      "source_tx",
+      "dest_tx",
+      "created_at",
+    ];
+    const escapeCell = (val: string) => `"${val.replace(/"/g, '""')}"`;
+    const lines = [
+      header.join(","),
+      ...filteredRows.map((row) => {
+        const sourceNet = getStellarNetworkByChainId(row.fromChainId);
+        const type = row.payer === row.recipient ? "self-transfer" : "third-party";
+        return [
+          row.id,
+          sourceNet.displayName,
+          row.payer,
+          row.recipient,
+          type,
+          formatStroops(BigInt(row.amount), STELLAR_DECIMALS),
+          row.state,
+          row.sourceTxHash ?? "",
+          row.destTxHash ?? "",
+          new Date(row.createdAt).toISOString(),
+        ]
+          .map(escapeCell)
+          .join(",");
+      }),
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "brazen-settlements.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
 
   const summary = useMemo(() => {
     if (!rows) return { count: 0, released: 0, totalVolume: BigInt(0) };
@@ -141,27 +198,48 @@ export default function DashboardPage() {
           )}
 
           {!error && rows !== null && rows.length > 0 && (
-            <div className="mt-6 flex flex-wrap gap-2">
-              {(
-                [
-                  ["all", "All"],
-                  ["self", "Self-transfer"],
-                  ["third-party", "Third-party / Agent payment"],
-                ] as const
-              ).map(([mode, label]) => (
+            <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    ["all", "All"],
+                    ["self", "Self-transfer"],
+                    ["third-party", "Third-party / Agent payment"],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setFilter(mode)}
+                    className={`rounded-full px-4 py-1.5 text-sm font-medium transition-colors ${
+                      filter === mode
+                        ? "bg-accent text-white"
+                        : "border border-border bg-white text-body hover:border-accent hover:text-ink"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search G.../C... address or ID"
+                  aria-label="Search settlements by Stellar address or payment ID"
+                  className="w-64 rounded-full border border-border bg-white px-4 py-1.5 font-mono text-xs text-ink outline-none focus:border-accent"
+                />
                 <button
-                  key={mode}
                   type="button"
-                  onClick={() => setFilter(mode)}
-                  className={`rounded-full px-4 py-1.5 text-sm font-medium transition-colors ${
-                    filter === mode
-                      ? "bg-accent text-white"
-                      : "border border-border bg-white text-body hover:border-accent hover:text-ink"
-                  }`}
+                  onClick={handleExportCsv}
+                  disabled={!filteredRows || filteredRows.length === 0}
+                  className="rounded-full border border-border bg-white px-4 py-1.5 text-sm font-medium text-ink transition-colors hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {label}
+                  Export CSV
                 </button>
-              ))}
+              </div>
             </div>
           )}
 
