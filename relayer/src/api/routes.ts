@@ -11,6 +11,7 @@ import { decideRoute, DEST_CHAIN_ID, type PaymentRequest, type RouteDecision } f
 import { explainRouteDecision } from "../agent/explain.js";
 import { submitDeposit, submitRelease } from "../services/relay.js";
 import { MemoryPaymentStore, type PaymentStore } from "../services/store.js";
+import { notifySettlementWebhook } from "../services/webhook.js";
 
 export interface PayRequestBody {
   fromChainId: number;
@@ -161,18 +162,22 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
 
       const afterDeposit = await store.getPayment(id);
       if (afterDeposit) {
-        await store.setPayment({
+        const releasedStatus: PaymentStatus = {
           ...afterDeposit,
           state: "released",
           sourceTxHash,
           destTxHash,
           explanation,
-        });
+        };
+        await store.setPayment(releasedStatus);
+        void notifySettlementWebhook(releasedStatus);
       }
     } catch (error) {
       const current = await store.getPayment(id);
       if (current) {
-        await store.setPayment({ ...current, state: "failed", error: String(error) });
+        const failedStatus: PaymentStatus = { ...current, state: "failed", error: String(error) };
+        await store.setPayment(failedStatus);
+        void notifySettlementWebhook(failedStatus);
       }
     }
   }
