@@ -117,6 +117,6 @@ cd contracts
 # Run unit tests
 cargo test
 
-# Build release WASM bytecode
-cargo build --target wasm32-unknown-unknown --release
+# Build release WASM bytecode (requires Rust 1.84+, wasm32v1-none, and stellar-cli v30.0.0+)
+stellar contract build
 ```
