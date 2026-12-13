@@ -37,6 +37,7 @@ export function createRateLimiter(options: RateLimiterOptions) {
 
     res.setHeader("X-RateLimit-Limit", String(max));
     res.setHeader("X-RateLimit-Remaining", String(remaining));
+    res.setHeader("X-RateLimit-Reset", String(Math.ceil(bucket.resetAt / 1000)));
 
     if (bucket.count > max) {
       res.setHeader("Retry-After", String(retryAfterSeconds));

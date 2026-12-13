@@ -31,8 +31,10 @@ async function pollStatus(id: string, timeoutMs: number): Promise<StatusResponse
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const res = await fetch(`${API_BASE}/status/${id}`);
-    const status = (await res.json()) as StatusResponse;
-    if (status.state === "released" || status.state === "failed") return status;
+    if (res.ok) {
+      const status = (await res.json()) as StatusResponse;
+      if (status.state === "released" || status.state === "failed") return status;
+    }
     await new Promise((resolve) => setTimeout(resolve, 1500));
   }
   throw new Error("Timed out waiting for Stellar settlement status to resolve");

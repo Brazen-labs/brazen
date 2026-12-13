@@ -40,12 +40,14 @@ async function pollStatus(id: string, timeoutMs: number): Promise<StatusResponse
   let lastState = "";
   while (Date.now() < deadline) {
     const res = await fetch(`${RELAYER_URL}/status/${id}`);
-    const status = (await res.json()) as StatusResponse;
-    if (status.state !== lastState) {
-      lastState = status.state;
-      log(`Status: ${status.state}`);
+    if (res.ok) {
+      const status = (await res.json()) as StatusResponse;
+      if (status.state !== lastState) {
+        lastState = status.state;
+        log(`Status: ${status.state}`);
+      }
+      if (status.state === "released" || status.state === "failed") return status;
     }
-    if (status.state === "released" || status.state === "failed") return status;
     await new Promise((resolve) => setTimeout(resolve, 1500));
   }
   throw new Error("Timed out waiting for Stellar settlement to resolve");

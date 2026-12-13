@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { randomUUID } from "node:crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createApiRouter, SUPPORTED_SOURCE_CHAIN_IDS } from "./api/routes.js";
 import { createRateLimiter } from "./api/rate-limit.js";
@@ -16,9 +17,16 @@ const app = express();
 app.use(express.json({ limit: "64kb" }));
 
 app.use((req, res, next) => {
+  const incomingId = req.header("x-request-id")?.trim();
+  const requestId =
+    incomingId && incomingId.length <= 128 && /^[a-zA-Z0-9._-]+$/.test(incomingId)
+      ? incomingId
+      : randomUUID();
+  res.setHeader("X-Request-Id", requestId);
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key, X-Request-Id");
+  res.setHeader("Access-Control-Expose-Headers", "X-Request-Id, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset");
   if (req.method === "OPTIONS") {
     res.sendStatus(204);
     return;
