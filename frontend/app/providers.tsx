@@ -25,7 +25,7 @@ interface StellarWalletContextValue {
   isConnecting: boolean;
   networkChainId: number;
   error: string | null;
-  connectFreighter: () => Promise<void>;
+  connectFreighter: () => Promise<boolean>;
   connectManual: (address: string) => void;
   disconnect: () => void;
   setNetworkChainId: (chainId: number) => void;
@@ -48,14 +48,14 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   const [networkChainId, setNetworkChainId] = useState<number>(STELLAR_TESTNET_CHAIN_ID);
   const [error, setError] = useState<string | null>(null);
 
-  const connectFreighter = useCallback(async () => {
+  const connectFreighter = useCallback(async (): Promise<boolean> => {
     setError(null);
     setIsConnecting(true);
     try {
       const api = typeof window !== "undefined" ? window.freighterApi : undefined;
       if (!api) {
         setError("Freighter wallet extension not detected. Install Freighter or enter a Stellar G... address.");
-        return;
+        return false;
       }
 
       if (api.requestAccess) {
@@ -63,7 +63,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
         const addr = typeof res === "string" ? res : res.address;
         if (addr && isStellarAccount(addr)) {
           setPublicKey(addr);
-          return;
+          return true;
         }
         throw new Error(typeof res === "object" && res.error ? res.error : "Access declined in Freighter.");
       }
@@ -72,13 +72,14 @@ export default function Providers({ children }: { children: React.ReactNode }) {
         const addr = await api.getPublicKey();
         if (addr && isStellarAccount(addr)) {
           setPublicKey(addr);
-          return;
+          return true;
         }
       }
 
       throw new Error("Unable to read Stellar public key from Freighter.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to connect Freighter wallet.");
+      return false;
     } finally {
       setIsConnecting(false);
     }

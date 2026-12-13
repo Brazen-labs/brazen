@@ -1,14 +1,33 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useStellarWallet } from "@/app/providers";
-import { truncateStellarAddress } from "@/lib/stellar";
+import { isStellarAccount, truncateStellarAddress } from "@/lib/stellar";
 
 export default function WalletConnectButton() {
   const { publicKey, isConnected, isConnecting, error, connectFreighter, connectManual, disconnect } =
     useStellarWallet();
   const [open, setOpen] = useState(false);
   const [manualKey, setManualKey] = useState("");
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setOpen(false);
+    }
+    function handleClickOutside(e: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, [open]);
 
   if (isConnected && publicKey) {
     return (
@@ -28,11 +47,12 @@ export default function WalletConnectButton() {
   }
 
   return (
-    <div className="relative">
+    <div ref={containerRef} className="relative">
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         disabled={isConnecting}
+        aria-expanded={open}
         className="rounded-full border border-border bg-white px-4 py-2 text-sm font-medium text-ink transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
       >
         {isConnecting ? "Connecting..." : "Connect Stellar"}
@@ -44,8 +64,8 @@ export default function WalletConnectButton() {
           <button
             type="button"
             onClick={async () => {
-              await connectFreighter();
-              setOpen(false);
+              const ok = await connectFreighter();
+              if (ok) setOpen(false);
             }}
             className="mt-3 w-full rounded-full bg-accent px-4 py-2.5 text-sm font-medium text-white hover:opacity-90"
           >
@@ -68,7 +88,7 @@ export default function WalletConnectButton() {
               type="button"
               onClick={() => {
                 connectManual(manualKey);
-                if (/^G[A-Z2-7]{55}$/.test(manualKey.trim())) {
+                if (isStellarAccount(manualKey)) {
                   setOpen(false);
                 }
               }}

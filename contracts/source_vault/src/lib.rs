@@ -538,4 +538,34 @@ mod test {
         let owner_events = env.events().all().filter_by_contract(&contract_id);
         assert_eq!(owner_events.events().len(), 1);
     }
+
+    #[test]
+    fn test_reinit_and_zero_sweep_guards() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let contract_id = env.register(SourceVault, ());
+        let client = SourceVaultClient::new(&env, &contract_id);
+        let admin = Address::generate(&env);
+        let token = env.register_stellar_asset_contract_v2(admin);
+        let relayer = Address::generate(&env);
+        let treasury = Address::generate(&env);
+
+        // Legacy initialize sets owner == relayer
+        client.initialize(&token.address(), &relayer);
+        assert_eq!(client.get_owner(), relayer);
+        assert_eq!(client.get_relayer(), relayer);
+
+        // Second initialize must fail with AlreadyInitialized
+        assert_eq!(
+            client.try_initialize(&token.address(), &relayer),
+            Err(Ok(Error::AlreadyInitialized))
+        );
+
+        // Zero-amount sweep must fail with ZeroAmount
+        assert_eq!(
+            client.try_sweep(&treasury, &0),
+            Err(Ok(Error::ZeroAmount))
+        );
+    }
 }

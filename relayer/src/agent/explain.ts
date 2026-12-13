@@ -18,6 +18,9 @@ const REJECTION_MESSAGES: Record<string, string> = {
   PoolPaused: "Settlement is temporarily paused by the pool administrator.",
   ZeroAmount: "This payment amount must be greater than zero.",
   InvalidRecipient: "A valid Stellar address (G... or C...) is required.",
+  UnsupportedSourceChain:
+    "Unsupported source network — use Stellar Testnet (1001) or Stellar Futurenet (1002).",
+  UnsupportedDestChain: "Unsupported destination network for this relayer.",
 };
 
 function explainRejection(reason: string | undefined): string {
