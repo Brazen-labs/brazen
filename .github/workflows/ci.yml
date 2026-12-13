@@ -65,5 +65,7 @@ jobs:
         run: npm run lint
       - name: Typecheck
         run: npm run typecheck
+      - name: Run unit tests
+        run: npm test
       - name: Build Next.js
         run: npm run build
