@@ -937,4 +937,37 @@ mod test {
         client.set_fee_bps(&10_000);
         assert_eq!(client.preview_release(&10_000), (0, 10_000));
     }
+
+    #[test]
+    fn test_init_fee_cap_and_zero_liquidity_guards() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let contract_id = env.register(DestPool, ());
+        let client = DestPoolClient::new(&env, &contract_id);
+        let admin = Address::generate(&env);
+        let token = env.register_stellar_asset_contract_v2(admin);
+        let relayer = Address::generate(&env);
+        let owner = Address::generate(&env);
+        let lp = Address::generate(&env);
+
+        // Initialize with fee_bps > 10_000 must fail
+        assert_eq!(
+            client.try_initialize(&token.address(), &relayer, &owner, &10_001),
+            Err(Ok(Error::FeeTooHigh))
+        );
+
+        // Valid initialize succeeds, second initialize fails with AlreadyInitialized
+        client.initialize(&token.address(), &relayer, &owner, &50);
+        assert_eq!(
+            client.try_initialize(&token.address(), &relayer, &owner, &50),
+            Err(Ok(Error::AlreadyInitialized))
+        );
+
+        // Zero-amount add_liquidity must fail with ZeroAmount
+        assert_eq!(
+            client.try_add_liquidity(&lp, &0),
+            Err(Ok(Error::ZeroAmount))
+        );
+    }
 }
