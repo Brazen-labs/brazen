@@ -14,6 +14,17 @@ const RELAYER_API_URL = process.env.NEXT_PUBLIC_RELAYER_API_URL;
 
 type FilterMode = "all" | "self" | "third-party";
 type StateFilter = "all" | "released" | "pending" | "failed";
+type DashboardTab = "settlements" | "events";
+
+interface IndexedEventItem {
+  id: string;
+  chainId: number;
+  contractId: string;
+  ledger: number;
+  txHash: string;
+  topic: string[];
+  value: string;
+}
 
 interface PaymentItem {
   id: string;
@@ -30,6 +41,8 @@ interface PaymentItem {
 
 export default function DashboardPage() {
   const [rows, setRows] = useState<PaymentItem[] | null>(null);
+  const [events, setEvents] = useState<IndexedEventItem[] | null>(null);
+  const [activeTab, setActiveTab] = useState<DashboardTab>("settlements");
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterMode>("all");
   const [stateFilter, setStateFilter] = useState<StateFilter>("all");
@@ -48,14 +61,23 @@ export default function DashboardPage() {
         return;
       }
       try {
-        const res = await fetch(`${RELAYER_API_URL}/payments?limit=100`);
-        if (!res.ok) {
-          throw new Error(`Relayer returned HTTP ${res.status}`);
+        const [paymentsRes, eventsRes] = await Promise.all([
+          fetch(`${RELAYER_API_URL}/payments?limit=100`),
+          fetch(`${RELAYER_API_URL}/events?limit=100`).catch(() => null),
+        ]);
+        if (!paymentsRes.ok) {
+          throw new Error(`Relayer returned HTTP ${paymentsRes.status}`);
         }
-        const json = (await res.json()) as { data: PaymentItem[] };
+        const json = (await paymentsRes.json()) as { data: PaymentItem[] };
+        let parsedEvents: IndexedEventItem[] = [];
+        if (eventsRes && eventsRes.ok) {
+          const evJson = (await eventsRes.json()) as { data?: IndexedEventItem[] };
+          parsedEvents = evJson.data ?? [];
+        }
         if (!cancelled) {
           setError(null);
           setRows(json.data ?? []);
+          setEvents(parsedEvents);
           setIsRefreshing(false);
         }
       } catch {
@@ -223,7 +245,34 @@ export default function DashboardPage() {
             </div>
           )}
 
-          {!error && rows !== null && rows.length > 0 && (
+          {!error && rows !== null && (
+            <div className="mt-6 flex items-center gap-2 border-b border-border pb-3">
+              <button
+                type="button"
+                onClick={() => setActiveTab("settlements")}
+                className={`rounded-full px-4 py-1.5 text-sm font-medium transition-colors ${
+                  activeTab === "settlements"
+                    ? "bg-ink text-white"
+                    : "border border-border bg-white text-body hover:border-accent hover:text-ink"
+                }`}
+              >
+                Settlements ({rows.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("events")}
+                className={`rounded-full px-4 py-1.5 text-sm font-medium transition-colors ${
+                  activeTab === "events"
+                    ? "bg-ink text-white"
+                    : "border border-border bg-white text-body hover:border-accent hover:text-ink"
+                }`}
+              >
+                Soroban Events ({events?.length ?? 0})
+              </button>
+            </div>
+          )}
+
+          {!error && activeTab === "settlements" && rows !== null && rows.length > 0 && (
             <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex flex-wrap gap-2">
                 {(
@@ -283,11 +332,84 @@ export default function DashboardPage() {
           <div className="mt-6">
             {error && <p className="text-red-600 text-sm">{error}</p>}
 
-            {!error && filteredRows === null && (
+            {!error && activeTab === "events" && (
+              <>
+                {events === null && (
+                  <p className="text-body text-sm">Loading indexed Soroban events...</p>
+                )}
+                {events !== null && events.length === 0 && (
+                  <p className="text-body text-sm">
+                    No Soroban contract events indexed yet. Configure contract IDs on the relayer to
+                    stream on-chain events.
+                  </p>
+                )}
+                {events !== null && events.length > 0 && (
+                  <div className="overflow-x-auto rounded-2xl border border-border bg-white">
+                    <table className="w-full text-base">
+                      <thead>
+                        <tr className="border-b border-border text-left text-body">
+                          <th className="px-4 py-3 font-medium">Network</th>
+                          <th className="px-4 py-3 font-medium">Ledger</th>
+                          <th className="px-4 py-3 font-medium">Contract</th>
+                          <th className="px-4 py-3 font-medium">Topics</th>
+                          <th className="px-4 py-3 font-medium">Transaction</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {events.map((ev) => {
+                          const net = getStellarNetworkByChainId(ev.chainId);
+                          return (
+                            <tr key={ev.id} className="border-b border-border last:border-b-0">
+                              <td className="px-4 py-3">
+                                <span className="inline-flex items-center rounded-full bg-badge-bg px-3 py-1 text-xs font-medium text-ink">
+                                  {net.displayName}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 font-mono text-sm text-ink">{ev.ledger}</td>
+                              <td className="px-4 py-3 font-mono text-sm text-ink">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopy(`ev:${ev.id}`, ev.contractId)}
+                                  title={`Copy contract ID: ${ev.contractId}`}
+                                  className="hover:text-accent transition-colors"
+                                >
+                                  {copiedKey === `ev:${ev.id}`
+                                    ? "Copied!"
+                                    : truncateStellarAddress(ev.contractId)}
+                                </button>
+                              </td>
+                              <td className="px-4 py-3 font-mono text-xs text-body">
+                                {ev.topic.join(", ") || "-"}
+                              </td>
+                              <td className="px-4 py-3">
+                                {ev.txHash ? (
+                                  <a
+                                    href={net.explorerTxUrl(ev.txHash)}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="text-accent hover:underline"
+                                  >
+                                    Stellar Expert
+                                  </a>
+                                ) : (
+                                  <span className="text-body">-</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            )}
+
+            {!error && activeTab === "settlements" && filteredRows === null && (
               <p className="text-body text-sm">Loading Stellar settlement history...</p>
             )}
 
-            {!error && filteredRows !== null && filteredRows.length === 0 && (
+            {!error && activeTab === "settlements" && filteredRows !== null && filteredRows.length === 0 && (
               <p className="text-body text-sm">
                 {rows && rows.length > 0
                   ? "No transfers match this filter."
@@ -295,7 +417,7 @@ export default function DashboardPage() {
               </p>
             )}
 
-            {!error && filteredRows !== null && filteredRows.length > 0 && (
+            {!error && activeTab === "settlements" && filteredRows !== null && filteredRows.length > 0 && (
               <div className="overflow-x-auto rounded-2xl border border-border bg-white">
                 <table className="w-full text-base">
                   <thead>
