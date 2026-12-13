@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Nav from "../components/Nav";
 import Footer from "../components/Footer";
+import RelayerStatusBadge from "../components/RelayerStatusBadge";
 import {
   formatStroops,
   getStellarNetworkByChainId,
@@ -213,17 +214,20 @@ export default function DashboardPage() {
                 Futurenet.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setIsRefreshing(true);
-                setRefreshTick((t) => t + 1);
-              }}
-              disabled={isRefreshing}
-              className="self-start sm:self-auto rounded-full border border-border bg-white px-4 py-2 text-sm font-medium text-ink transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
-            >
-              {isRefreshing ? "Refreshing..." : "Refresh"}
-            </button>
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              <RelayerStatusBadge />
+              <button
+                type="button"
+                onClick={() => {
+                  setIsRefreshing(true);
+                  setRefreshTick((t) => t + 1);
+                }}
+                disabled={isRefreshing}
+                className="rounded-full border border-border bg-white px-4 py-2 text-sm font-medium text-ink transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+              >
+                {isRefreshing ? "Refreshing..." : "Refresh"}
+              </button>
+            </div>
           </div>
 
           {!error && rows !== null && (
