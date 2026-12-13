@@ -7,15 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-13
+
 ### Added
 - **Typed Soroban Events (`contracts/`):** Migrated all `source_vault` and `dest_pool` events from deprecated `env.events().publish(...)` calls to `#[contractevent]` structs, removed `#![allow(deprecated)]`, and added event-emission tests (#26).
-- **Multi-Relayer Governance (`contracts/dest_pool`):** Added owner-governed `add_relayer`, `remove_relayer`, `is_relayer`, `get_relayer_count`, and `release_by_relayer` with persistent TTL renewal and last-relayer protection (#27).
-- **PostgreSQL Store & Event Indexer (`relayer/`):** Added `relayer/migrations/001_init.sql`, `PostgresPaymentStore` (activated via `DATABASE_URL`), cursor-resuming Soroban event persistence, `GET /events`, and `storeBackend` in `GET /health` (#28).
-- **Relayer & Frontend Hardening:** Added JSON error/404 handlers in the relayer, patched `proxy-addr` and `body-parser` advisories, prevented submitting unviable quotes in `BridgeWidget`, stopped infinite polling with a retry button in `StatusTracker`, and added status filtering + click-to-copy addresses in `/dashboard`.
-- **Observability, Readiness & SDK (`relayer/`):** Added `GET /ready`, Prometheus `GET /metrics`, `X-Request-Id` correlation, `offset` pagination on `GET /payments`, Soroban RPC timeouts (`SOROBAN_RPC_TIMEOUT_MS`), multi-stage `relayer/Dockerfile`, root `docker-compose.yml` (PostgreSQL 16 + Relayer), and zero-dependency `BrazenClient` TypeScript SDK (`relayer/src/sdk/client.ts`).
-- **Soroban Governance & Preview (`contracts/`):** Added `DestPool::preview_release(amount)` and multi-relayer governance parity (`add_relayer`, `remove_relayer`, `is_relayer`, `get_relayer_count`) in `source_vault`.
-- **Frontend Events & XDR Signing (`frontend/`):** Added `Settlements` | `Soroban Events` tab switcher in `/dashboard`, optional Freighter XDR signing panel in `BridgeWidget`, OpenGraph/Twitter metadata, mobile `/dashboard` navigation, and accessibility/resilience polish across `ChainSelector`, `WalletConnectButton`, and `LiveStatsBar`.
-- **Relayer Resilience & Webhooks (`relayer/`):** Added exponential backoff retry on transient `429`/`5xx`/network Soroban RPC errors (`SOROBAN_RPC_MAX_RETRIES`), HMAC-SHA256 signed settlement webhook notifications (`SETTLEMENT_WEBHOOK_URL` / `SETTLEMENT_WEBHOOK_SECRET`), and clean SDK barrel exports (`relayer/src/sdk/index.ts`).
+- **Multi-Relayer Governance & Preview (`contracts/`):** Added owner-governed `add_relayer`, `remove_relayer`, `is_relayer`, `get_relayer_count`, `release_by_relayer`, and `preview_release` in `dest_pool` plus multi-relayer parity in `source_vault` (`17/17` contract unit tests passing) (#27, #35, #41).
+- **PostgreSQL Store & Event Indexer (`relayer/`):** Added `relayer/migrations/001_init.sql`, `PostgresPaymentStore` (`DATABASE_URL`), cursor-resuming Soroban event persistence, `GET /events`, and `storeBackend` in `GET /health` (#28).
+- **Observability, Readiness, Webhooks & SDK (`relayer/`):** Added `GET /ready`, Prometheus `GET /metrics`, `X-Request-Id` correlation, `offset` pagination on `GET /payments`, Soroban RPC timeouts & exponential backoff retries (`SOROBAN_RPC_TIMEOUT_MS`, `SOROBAN_RPC_MAX_RETRIES`), HMAC-SHA256 settlement webhooks (`SETTLEMENT_WEBHOOK_URL` / `SETTLEMENT_WEBHOOK_SECRET`), multi-stage `relayer/Dockerfile`, root `docker-compose.yml`, and zero-dependency `BrazenClient` TypeScript SDK (`30/30` relayer unit tests passing) (#31, #34, #37, #38, #39, #40, #41).
+- **Frontend Dashboard, Status & XDR Signing (`frontend/`):** Added `Settlements` | `Soroban Events` tab switcher, status filter & click-to-copy addresses in `/dashboard`, optional Freighter XDR signing panel + quote guards in `BridgeWidget`, `RelayerStatusBadge`, `StatusTracker` retry recovery, OpenGraph/Twitter metadata, mobile nav, and CI `npm run typecheck` (`next typegen && tsc --noEmit`) (#29, #30, #32, #36, #40, #42).
+- **Docs & Build Accuracy:** Updated Soroban v30 WASM build instructions (`wasm32v1-none` via `stellar contract build`) across `README.md`, `docs/DEPLOYMENT.md`, `docs/SMART_CONTRACTS.md`, and `docs/ROADMAP.md` (#33).
 
 ## [0.2.0] - 2026-12-10
 
@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - GitHub Actions CI workflow (`.github/workflows/ci.yml`) running `cargo test`, `cargo clippy --all-targets -- -D warnings`, relayer `build` + `test`, and frontend `lint` + `build`.
   - Comprehensive `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `SUPPORT.md`, `LICENSE` (MIT), Dependabot config, `CODEOWNERS`, and `.editorconfig`.
 
-[Unreleased]: https://github.com/Brazen-labs/brazen/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Brazen-labs/brazen/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Brazen-labs/brazen/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Brazen-labs/brazen/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Brazen-labs/brazen/releases/tag/v0.1.0
