@@ -86,6 +86,10 @@ describe("BrazenClient SDK", () => {
       assert.equal(decision.viable, true);
       assert.equal(decision.payoutAmount, "248750000");
 
+      const batch = await client.batchQuote([SAMPLE_PAY, SAMPLE_PAY]);
+      assert.equal(batch.results.length, 2);
+      assert.equal(batch.results[0].viable, true);
+
       const submitted = await client.pay(SAMPLE_PAY, "sdk-idem-1");
       assert.ok(submitted.id);
 

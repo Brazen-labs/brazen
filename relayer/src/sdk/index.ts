@@ -1,6 +1,7 @@
 export {
   BrazenApiError,
   BrazenClient,
+  type BatchQuoteResultItem,
   type BrazenClientOptions,
   type JsonRouteDecision,
   type ListPaymentsOptions,
