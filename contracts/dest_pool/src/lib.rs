@@ -549,6 +549,24 @@ impl DestPool {
             .has(&DataKey::AuthorizedRelayer(addr))
     }
 
+    /// Preview net `(payout, fee)` for a given gross `amount` using the pool's current `fee_bps`.
+    pub fn preview_release(env: Env, amount: i128) -> Result<(i128, i128), Error> {
+        if amount <= 0 {
+            return Err(Error::ZeroAmount);
+        }
+        let fee_bps: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::FeeBps)
+            .ok_or(Error::NotInitialized)?;
+        let fee = amount
+            .checked_mul(fee_bps as i128)
+            .ok_or(Error::MathOverflow)?
+            / 10_000;
+        let payout = amount.checked_sub(fee).ok_or(Error::MathOverflow)?;
+        Ok((payout, fee))
+    }
+
     pub fn get_relayer_count(env: Env) -> Result<u32, Error> {
         env.storage()
             .instance()
@@ -897,5 +915,26 @@ mod test {
             client.try_remove_relayer(&stranger),
             Err(Ok(Error::NotRelayer))
         );
+    }
+
+    #[test]
+    fn test_preview_release_fee_calculations() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (client, _contract_id, _token_client, _token_admin, _relayer, _owner) =
+            setup_pool(&env, 50);
+
+        assert_eq!(client.preview_release(&10_000), (9_950, 50));
+        assert_eq!(
+            client.try_preview_release(&0),
+            Err(Ok(Error::ZeroAmount))
+        );
+
+        client.set_fee_bps(&0);
+        assert_eq!(client.preview_release(&10_000), (10_000, 0));
+
+        client.set_fee_bps(&10_000);
+        assert_eq!(client.preview_release(&10_000), (0, 10_000));
     }
 }

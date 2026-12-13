@@ -25,6 +25,8 @@ pub enum Error {
     InvalidChainId = 9,
     PaymentNotFound = 10,
     MathOverflow = 11,
+    RelayerAlreadyAuthorized = 12,
+    CannotRemoveLastRelayer = 13,
 }
 
 #[contracttype]
@@ -48,6 +50,8 @@ enum DataKey {
     Paused,
     TotalDeposited,
     Payment(u64),
+    AuthorizedRelayer(Address),
+    RelayerCount,
 }
 
 #[contractevent(topics = ["pay_req"])]
@@ -75,6 +79,22 @@ pub struct RelayerUpdatedEvent {
     #[topic]
     pub owner: Address,
     pub new_relayer: Address,
+}
+
+#[contractevent(topics = ["rel_add"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelayerAddedEvent {
+    #[topic]
+    pub owner: Address,
+    pub relayer: Address,
+}
+
+#[contractevent(topics = ["rel_rem"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelayerRemovedEvent {
+    #[topic]
+    pub owner: Address,
+    pub relayer: Address,
 }
 
 #[contractevent(topics = ["own_set"])]
@@ -120,6 +140,14 @@ impl SourceVault {
         env.storage()
             .instance()
             .set(&DataKey::TotalDeposited, &0i128);
+        env.storage().instance().set(&DataKey::RelayerCount, &1u32);
+        let relayer_key = DataKey::AuthorizedRelayer(relayer);
+        env.storage().persistent().set(&relayer_key, &true);
+        env.storage().persistent().extend_ttl(
+            &relayer_key,
+            PERSISTENT_LIFETIME_THRESHOLD,
+            PERSISTENT_BUMP_AMOUNT,
+        );
         extend_instance(&env);
 
         Ok(())
@@ -283,8 +311,97 @@ impl SourceVault {
         env.storage()
             .instance()
             .set(&DataKey::Relayer, &new_relayer);
+
+        let key = DataKey::AuthorizedRelayer(new_relayer.clone());
+        if !env.storage().persistent().has(&key) {
+            let count: u32 = env
+                .storage()
+                .instance()
+                .get(&DataKey::RelayerCount)
+                .unwrap_or(0);
+            let next_count = count.checked_add(1).ok_or(Error::MathOverflow)?;
+            env.storage().persistent().set(&key, &true);
+            env.storage().persistent().extend_ttl(
+                &key,
+                PERSISTENT_LIFETIME_THRESHOLD,
+                PERSISTENT_BUMP_AMOUNT,
+            );
+            env.storage()
+                .instance()
+                .set(&DataKey::RelayerCount, &next_count);
+        }
+
         extend_instance(&env);
         RelayerUpdatedEvent { owner, new_relayer }.publish(&env);
+        Ok(())
+    }
+
+    /// Owner authorizes an additional relayer address for multi-relayer resilience.
+    pub fn add_relayer(env: Env, relayer: Address) -> Result<(), Error> {
+        let owner: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Owner)
+            .ok_or(Error::NotInitialized)?;
+        owner.require_auth();
+
+        let key = DataKey::AuthorizedRelayer(relayer.clone());
+        if env.storage().persistent().has(&key) {
+            return Err(Error::RelayerAlreadyAuthorized);
+        }
+
+        let count: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::RelayerCount)
+            .unwrap_or(0);
+        let next_count = count.checked_add(1).ok_or(Error::MathOverflow)?;
+
+        env.storage().persistent().set(&key, &true);
+        env.storage().persistent().extend_ttl(
+            &key,
+            PERSISTENT_LIFETIME_THRESHOLD,
+            PERSISTENT_BUMP_AMOUNT,
+        );
+        env.storage()
+            .instance()
+            .set(&DataKey::RelayerCount, &next_count);
+        extend_instance(&env);
+
+        RelayerAddedEvent { owner, relayer }.publish(&env);
+        Ok(())
+    }
+
+    /// Owner revokes an authorized relayer address (cannot remove the last remaining relayer).
+    pub fn remove_relayer(env: Env, relayer: Address) -> Result<(), Error> {
+        let owner: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Owner)
+            .ok_or(Error::NotInitialized)?;
+        owner.require_auth();
+
+        let key = DataKey::AuthorizedRelayer(relayer.clone());
+        if !env.storage().persistent().has(&key) {
+            return Err(Error::NotRelayer);
+        }
+
+        let count: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::RelayerCount)
+            .unwrap_or(0);
+        if count <= 1 {
+            return Err(Error::CannotRemoveLastRelayer);
+        }
+
+        env.storage().persistent().remove(&key);
+        env.storage()
+            .instance()
+            .set(&DataKey::RelayerCount, &(count - 1));
+        extend_instance(&env);
+
+        RelayerRemovedEvent { owner, relayer }.publish(&env);
         Ok(())
     }
 
@@ -344,6 +461,19 @@ impl SourceVault {
         env.storage()
             .instance()
             .get(&DataKey::Relayer)
+            .ok_or(Error::NotInitialized)
+    }
+
+    pub fn is_relayer(env: Env, addr: Address) -> bool {
+        env.storage()
+            .persistent()
+            .has(&DataKey::AuthorizedRelayer(addr))
+    }
+
+    pub fn get_relayer_count(env: Env) -> Result<u32, Error> {
+        env.storage()
+            .instance()
+            .get(&DataKey::RelayerCount)
             .ok_or(Error::NotInitialized)
     }
 
@@ -566,6 +696,44 @@ mod test {
         assert_eq!(
             client.try_sweep(&treasury, &0),
             Err(Ok(Error::ZeroAmount))
+        );
+    }
+
+    #[test]
+    fn test_multi_relayer_governance() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (client, _contract_id, _token_client, _token_admin, primary_relayer, _owner) =
+            setup_vault(&env);
+        let backup_relayer = Address::generate(&env);
+        let stranger = Address::generate(&env);
+
+        assert!(client.is_relayer(&primary_relayer));
+        assert!(!client.is_relayer(&backup_relayer));
+        assert_eq!(client.get_relayer_count(), 1);
+
+        assert_eq!(
+            client.try_remove_relayer(&primary_relayer),
+            Err(Ok(Error::CannotRemoveLastRelayer))
+        );
+
+        client.add_relayer(&backup_relayer);
+        assert!(client.is_relayer(&backup_relayer));
+        assert_eq!(client.get_relayer_count(), 2);
+
+        assert_eq!(
+            client.try_add_relayer(&backup_relayer),
+            Err(Ok(Error::RelayerAlreadyAuthorized))
+        );
+
+        client.remove_relayer(&backup_relayer);
+        assert!(!client.is_relayer(&backup_relayer));
+        assert_eq!(client.get_relayer_count(), 1);
+
+        assert_eq!(
+            client.try_remove_relayer(&stranger),
+            Err(Ok(Error::NotRelayer))
         );
     }
 }
