@@ -83,29 +83,34 @@ async function start() {
     await store.init();
   }
 
+  const stopWatchers: Array<() => void> = [];
+
   const server = app.listen(port, () => {
     console.log(`Brazen Stellar relayer listening on port ${port} (store=${storeBackend})`);
 
-    watchStellarTestnetDeposits((event) => {
-      console.log(
-        `[soroban:testnet] source_vault event contract=${event.contractId} ledger=${event.ledger} tx=${event.txHash}`,
-      );
-    }, store);
-
-    watchStellarFuturenetDeposits((event) => {
-      console.log(
-        `[soroban:futurenet] source_vault event contract=${event.contractId} ledger=${event.ledger} tx=${event.txHash}`,
-      );
-    }, store);
-
-    watchStellarDestPoolReleases((event) => {
-      console.log(
-        `[soroban:dest] dest_pool event contract=${event.contractId} ledger=${event.ledger} tx=${event.txHash}`,
-      );
-    }, store);
+    stopWatchers.push(
+      watchStellarTestnetDeposits((event) => {
+        console.log(
+          `[soroban:testnet] source_vault event contract=${event.contractId} ledger=${event.ledger} tx=${event.txHash}`,
+        );
+      }, store),
+      watchStellarFuturenetDeposits((event) => {
+        console.log(
+          `[soroban:futurenet] source_vault event contract=${event.contractId} ledger=${event.ledger} tx=${event.txHash}`,
+        );
+      }, store),
+      watchStellarDestPoolReleases((event) => {
+        console.log(
+          `[soroban:dest] dest_pool event contract=${event.contractId} ledger=${event.ledger} tx=${event.txHash}`,
+        );
+      }, store),
+    );
   });
 
   const shutdown = async () => {
+    for (const stop of stopWatchers) {
+      stop();
+    }
     server.close();
     if (store.close) {
       await store.close();
