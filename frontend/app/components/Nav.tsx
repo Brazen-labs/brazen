@@ -26,17 +26,17 @@ export default function Nav() {
           </Link>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3 sm:gap-4">
           <WalletConnectButton />
           <Link
             href="/dashboard"
-            className="hidden sm:inline text-base font-medium text-ink hover:text-accent transition-colors"
+            className="text-sm sm:text-base font-medium text-ink hover:text-accent transition-colors"
           >
             Dashboard
           </Link>
           <Link
             href="/bridge"
-            className="bg-ink text-white rounded-full px-5 py-2.5 text-base font-medium hover:opacity-90 transition-opacity"
+            className="bg-ink text-white rounded-full px-4 sm:px-5 py-2 sm:py-2.5 text-sm sm:text-base font-medium hover:opacity-90 transition-opacity"
           >
             Settle Now
           </Link>
