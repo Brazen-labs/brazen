@@ -15,6 +15,7 @@ import {
 } from "../chains/stellar.js";
 import { computeFee, type RouteDecision } from "../agent/router.js";
 import { explainRouteDecision } from "../agent/explain.js";
+import { parseConfiguredLiquidity } from "../services/liquidity.js";
 import { FilePaymentStore } from "../services/store.js";
 import { createRateLimiter } from "./rate-limit.js";
 import {
@@ -107,6 +108,14 @@ describe("Stellar helpers & computeFee", () => {
     const res = computeFee(100_000_000n, 50n);
     assert.equal(res.feeAmount, 500_000n);
     assert.equal(res.payoutAmount, 99_500_000n);
+  });
+
+  it("parses configured liquidity stroops safely and rejects invalid values", () => {
+    assert.equal(parseConfiguredLiquidity("500000000"), 500_000_000n);
+    assert.equal(parseConfiguredLiquidity(" 0 "), 0n);
+    assert.equal(parseConfiguredLiquidity("-100"), null);
+    assert.equal(parseConfiguredLiquidity("not-a-number"), null);
+    assert.equal(parseConfiguredLiquidity(undefined), null);
   });
 
   it("explains viable routes and rejection reasons offline", async () => {
@@ -273,9 +282,26 @@ describe("API routes", () => {
         const filteredJson = (await filteredRes.json()) as {
           data: Array<{ recipient: string }>;
           total: number;
+          limit: number;
+          offset: number;
         };
         assert.equal(filteredJson.total, 1);
+        assert.equal(filteredJson.limit, 1);
+        assert.equal(filteredJson.offset, 0);
         assert.equal(filteredJson.data[0].recipient, OTHER_RECIPIENT);
+
+        const pagedRes = await fetch(`${baseUrl}/payments?limit=1&offset=1`);
+        const pagedJson = (await pagedRes.json()) as {
+          data: unknown[];
+          total: number;
+          offset: number;
+        };
+        assert.equal(pagedJson.total, 2);
+        assert.equal(pagedJson.offset, 1);
+        assert.equal(pagedJson.data.length, 1);
+
+        const badStateRes = await fetch(`${baseUrl}/payments?state=invalid_state`);
+        assert.equal(badStateRes.status, 400);
 
         const statusRes = await fetch(`${baseUrl}/status/${id1}`);
         assert.equal(statusRes.status, 200);
@@ -386,6 +412,7 @@ describe("API routes", () => {
       const r3 = await fetch(`${baseUrl}/ping`);
 
       assert.equal(r1.status, 200);
+      assert.ok(Number(r1.headers.get("x-ratelimit-reset")) > 0);
       assert.equal(r2.status, 200);
       assert.equal(r3.status, 429);
       assert.ok(Number(r3.headers.get("retry-after")) >= 1);

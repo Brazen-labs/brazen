@@ -2,10 +2,17 @@ import { getDestPoolContractId, getLatestLedger, STELLAR_TESTNET_CHAIN_ID } from
 
 const DEFAULT_FALLBACK_LIQUIDITY = 1_000_000_000_000n; // 100,000 USDC (7 decimals)
 
+export function parseConfiguredLiquidity(raw: string | undefined): bigint | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  return BigInt(trimmed);
+}
+
 export async function getDestPoolLiquidity(): Promise<bigint> {
-  const configured = process.env.DEST_POOL_LIQUIDITY_STROOPS;
-  if (configured) {
-    return BigInt(configured);
+  const configured = parseConfiguredLiquidity(process.env.DEST_POOL_LIQUIDITY_STROOPS);
+  if (configured !== null) {
+    return configured;
   }
 
   // Verify Soroban RPC reachability for the configured destination pool

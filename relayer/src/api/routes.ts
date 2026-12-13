@@ -340,21 +340,43 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
     })();
   });
 
+  const VALID_PAYMENT_STATES = new Set([
+    "pending_deposit",
+    "deposit_confirmed",
+    "released",
+    "failed",
+  ]);
+
   router.get("/payments", (req: Request, res: Response) => {
     void (async () => {
       try {
         const payerFilter = typeof req.query.payer === "string" ? req.query.payer.trim() : null;
         const recipientFilter = typeof req.query.recipient === "string" ? req.query.recipient.trim() : null;
-        const stateFilter = typeof req.query.state === "string" ? req.query.state : null;
+        const stateFilter = typeof req.query.state === "string" ? req.query.state.trim() : null;
+        if (stateFilter && !VALID_PAYMENT_STATES.has(stateFilter)) {
+          res.status(400).json({
+            error: "state must be one of: pending_deposit, deposit_confirmed, released, failed",
+          });
+          return;
+        }
         const rawLimit = Number(req.query.limit ?? 50);
         const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 100) : 50;
+        const rawOffset = Number(req.query.offset ?? 0);
+        const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
 
         let items = (await store.listPayments()).sort((a, b) => b.createdAt - a.createdAt);
         if (payerFilter) items = items.filter((p) => p.payer === payerFilter);
         if (recipientFilter) items = items.filter((p) => p.recipient === recipientFilter);
         if (stateFilter) items = items.filter((p) => p.state === stateFilter);
 
-        res.json(toJsonSafe({ data: items.slice(0, limit), total: items.length }));
+        res.json(
+          toJsonSafe({
+            data: items.slice(offset, offset + limit),
+            total: items.length,
+            limit,
+            offset,
+          }),
+        );
       } catch (error) {
         res.status(500).json({ error: String(error) });
       }
