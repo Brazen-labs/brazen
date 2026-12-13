@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Multi-Relayer Governance (`contracts/dest_pool`):** Added owner-governed `add_relayer`, `remove_relayer`, `is_relayer`, `get_relayer_count`, and `release_by_relayer` with persistent TTL renewal and last-relayer protection (#27).
 - **PostgreSQL Store & Event Indexer (`relayer/`):** Added `relayer/migrations/001_init.sql`, `PostgresPaymentStore` (activated via `DATABASE_URL`), cursor-resuming Soroban event persistence, `GET /events`, and `storeBackend` in `GET /health` (#28).
 - **Relayer & Frontend Hardening:** Added JSON error/404 handlers in the relayer, patched `proxy-addr` and `body-parser` advisories, prevented submitting unviable quotes in `BridgeWidget`, stopped infinite polling with a retry button in `StatusTracker`, and added status filtering + click-to-copy addresses in `/dashboard`.
+- **Observability, Readiness & SDK (`relayer/`):** Added `GET /ready`, Prometheus `GET /metrics`, `X-Request-Id` correlation, `offset` pagination on `GET /payments`, Soroban RPC timeouts (`SOROBAN_RPC_TIMEOUT_MS`), multi-stage `relayer/Dockerfile`, root `docker-compose.yml` (PostgreSQL 16 + Relayer), and zero-dependency `BrazenClient` TypeScript SDK (`relayer/src/sdk/client.ts`).
+- **Soroban Governance & Preview (`contracts/`):** Added `DestPool::preview_release(amount)` and multi-relayer governance parity (`add_relayer`, `remove_relayer`, `is_relayer`, `get_relayer_count`) in `source_vault`.
+- **Frontend Events & XDR Signing (`frontend/`):** Added `Settlements` | `Soroban Events` tab switcher in `/dashboard`, optional Freighter XDR signing panel in `BridgeWidget`, and accessibility/resilience polish across `ChainSelector`, `WalletConnectButton`, and `LiveStatsBar`.
 
 ## [0.2.0] - 2026-12-10
 

@@ -70,14 +70,21 @@ npm run dev
 ```
 
 Relayer endpoints:
-- `GET /health` — service status, uptime, and supported Stellar chain IDs
+- `GET /health` — service status, store backend, uptime, and supported Stellar chain IDs
+- `GET /ready` — store readiness probe (`200` ready / `503` degraded)
+- `GET /metrics` — Prometheus text exposition metrics
 - `GET /networks` — machine-readable Stellar Testnet / Futurenet network & RPC directory for agents
 - `GET /stats` — live settlement counts and volume (in 7-decimal stroops)
 - `POST /quote` — dry-run route & fee evaluation without executing a transfer
 - `POST /pay` — submit a Stellar settlement payment (supports `Idempotency-Key` header for safe retries)
-- `GET /payments` — list recent payments (filterable by `payer`, `recipient`, `state`, `limit`)
+- `GET /payments` — list recent payments (filterable by `payer`, `recipient`, `state`, `limit`, `offset`)
 - `GET /events` — list recently indexed Soroban contract events
 - `GET /status/:id` — inspect a single payment's settlement status
+
+### Docker Compose (Relayer + PostgreSQL)
+```bash
+docker compose up --build
+```
 
 ### Frontend dApp
 ```bash
