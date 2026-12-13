@@ -4,8 +4,8 @@ This guide covers deploying Brazen's Soroban contracts, relayer, and frontend on
 
 ## Prerequisites
 
-- [ ] Rust stable (`1.80+`) with `wasm32-unknown-unknown` target
-- [ ] Stellar CLI (`cargo install --locked stellar-cli --features opt`)
+- [ ] Rust stable (`1.84+`) with `wasm32v1-none` target (`rustup target add wasm32v1-none`)
+- [ ] Stellar CLI `v30.0.0+` (`cargo install --locked stellar-cli --features opt`)
 - [ ] Node.js `v20+`
 - [ ] Funded Stellar Testnet accounts (owner + relayer) via Friendbot (`https://friendbot.stellar.org`)
 - [ ] Stellar Testnet Soroban RPC: `https://soroban-testnet.stellar.org`
@@ -17,10 +17,10 @@ This guide covers deploying Brazen's Soroban contracts, relayer, and frontend on
 ```bash
 cd contracts
 cargo test
-cargo build --target wasm32-unknown-unknown --release
+stellar contract build
 
-stellar contract optimize --wasm target/wasm32-unknown-unknown/release/brazen_source_vault.wasm
-stellar contract optimize --wasm target/wasm32-unknown-unknown/release/brazen_dest_pool.wasm
+stellar contract optimize --wasm target/wasm32v1-none/release/brazen_source_vault.wasm
+stellar contract optimize --wasm target/wasm32v1-none/release/brazen_dest_pool.wasm
 ```
 
 ## 2. Deploy Contracts to Stellar Testnet
@@ -28,13 +28,13 @@ stellar contract optimize --wasm target/wasm32-unknown-unknown/release/brazen_de
 ```bash
 # Deploy source_vault
 stellar contract deploy \
-  --wasm target/wasm32-unknown-unknown/release/brazen_source_vault.optimized.wasm \
+  --wasm target/wasm32v1-none/release/brazen_source_vault.optimized.wasm \
   --source <OWNER_IDENTITY> \
   --network testnet
 
 # Deploy dest_pool
 stellar contract deploy \
-  --wasm target/wasm32-unknown-unknown/release/brazen_dest_pool.optimized.wasm \
+  --wasm target/wasm32v1-none/release/brazen_dest_pool.optimized.wasm \
   --source <OWNER_IDENTITY> \
   --network testnet
 ```
@@ -48,6 +48,7 @@ cd relayer
 npm ci
 cp .env.example .env
 # Fill in SOURCE_VAULT_CONTRACT_ID, DEST_POOL_CONTRACT_ID, STELLAR_USDC_CONTRACT_ID, RELAYER_SECRET_KEY
+# Optional for production: set DATABASE_URL for PostgreSQL persistence & SOROBAN_RPC_TIMEOUT_MS
 npm run build
 npm test
 npm start

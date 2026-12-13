@@ -56,7 +56,8 @@ brazen/
 ```bash
 cd contracts
 cargo test
-cargo build --target wasm32-unknown-unknown --release
+# Requires Rust 1.84+ (wasm32v1-none target) and stellar-cli v30.0.0+
+stellar contract build
 ```
 
 ### Relayer Daemon

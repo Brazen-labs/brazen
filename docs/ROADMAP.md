@@ -7,11 +7,13 @@
 - Next.js 16 dApp with Freighter wallet support, live settlement tracker, and Stellar Expert links.
 - Automated GitHub Actions CI across `contracts`, `relayer`, and `frontend`.
 
-## Phase 2 — Production Hardening
-- Multi-relayer signer threshold / multisig governance for `dest_pool` and `source_vault`.
-- Persistent database-backed event indexer (PostgreSQL) for long-term settlement history and analytics.
-- Full Freighter XDR transaction building & signing directly in `BridgeWidget`.
-- Automated Soroban testnet integration tests in CI.
+## Phase 2 — Production Hardening (In Progress)
+- [x] Typed Soroban `#[contractevent]` migration across `source_vault` and `dest_pool` (`soroban-sdk` v30).
+- [x] Multi-relayer authorization governance (`add_relayer`, `remove_relayer`, `release_by_relayer`) in `dest_pool`.
+- [x] Persistent PostgreSQL payment store & Soroban event indexer (`DATABASE_URL` + SQL migrations, with zero-config memory/file defaults).
+- [x] Configurable per-IP rate limiting, `X-Request-Id` correlation, RPC timeouts, and OpenAPI 3.1 specification.
+- [ ] Full Freighter XDR transaction building & signing directly in `BridgeWidget`.
+- [ ] Automated Soroban testnet integration tests in CI.
 
 ## Phase 3 — Stellar Mainnet & Multi-Corridor Expansion
 - External smart contract security audit and mainnet launch checklist completion (`docs/MAINNET_CHECKLIST.md`).
