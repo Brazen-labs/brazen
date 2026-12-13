@@ -422,4 +422,54 @@ describe("API routes", () => {
       );
     }
   });
+
+  it("GET /ready and GET /metrics expose store readiness and Prometheus metrics", async () => {
+    await withServer(
+      {
+        decideRoute: async () => mockViableDecision(),
+        executePayment: async () => {},
+      },
+      async (baseUrl) => {
+        await fetch(`${baseUrl}/pay`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(BASE_PAYLOAD),
+        });
+
+        const readyRes = await fetch(`${baseUrl}/ready`);
+        assert.equal(readyRes.status, 200);
+        const readyJson = (await readyRes.json()) as { ready: boolean; paymentsTracked: number };
+        assert.equal(readyJson.ready, true);
+        assert.equal(readyJson.paymentsTracked, 1);
+
+        const metricsRes = await fetch(`${baseUrl}/metrics`);
+        assert.equal(metricsRes.status, 200);
+        assert.match(metricsRes.headers.get("content-type") ?? "", /text\/plain/);
+        const text = await metricsRes.text();
+        assert.match(text, /brazen_store_ready 1/);
+        assert.match(text, /brazen_payments_total\{state="pending_deposit"\} 1/);
+        assert.match(text, /brazen_volume_stroops_total 100000000/);
+      },
+    );
+
+    const brokenStore = {
+      getPayment: async () => undefined,
+      setPayment: async () => {},
+      listPayments: async () => {
+        throw new Error("db offline");
+      },
+      getIdempotency: async () => undefined,
+      setIdempotency: async () => {},
+      size: async () => {
+        throw new Error("db offline");
+      },
+    };
+    await withServer({ store: brokenStore }, async (baseUrl) => {
+      const readyRes = await fetch(`${baseUrl}/ready`);
+      assert.equal(readyRes.status, 503);
+      const metricsRes = await fetch(`${baseUrl}/metrics`);
+      assert.equal(metricsRes.status, 503);
+      assert.match(await metricsRes.text(), /brazen_store_ready 0/);
+    });
+  });
 });

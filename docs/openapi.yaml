@@ -50,6 +50,50 @@ paths:
                     type: integer
                     example: 1001
 
+  /ready:
+    get:
+      summary: Store readiness probe for orchestrators and load balancers
+      operationId: getReadiness
+      responses:
+        "200":
+          description: Payment store is reachable
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ready, paymentsTracked]
+                properties:
+                  ready:
+                    type: boolean
+                    example: true
+                  paymentsTracked:
+                    type: integer
+                    example: 42
+        "503":
+          description: Payment store is unavailable
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ready:
+                    type: boolean
+                    example: false
+                  error:
+                    type: string
+
+  /metrics:
+    get:
+      summary: Prometheus text exposition metrics
+      operationId: getMetrics
+      responses:
+        "200":
+          description: Prometheus metrics payload
+          content:
+            text/plain:
+              schema:
+                type: string
+
   /networks:
     get:
       summary: Machine-readable directory of supported Stellar Soroban networks

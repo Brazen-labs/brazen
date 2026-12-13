@@ -276,6 +276,66 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
     })();
   });
 
+  router.get("/ready", (_req: Request, res: Response) => {
+    void (async () => {
+      try {
+        const paymentsTracked = await store.size();
+        res.status(200).json({ ready: true, paymentsTracked });
+      } catch (error) {
+        res.status(503).json({ ready: false, error: String(error) });
+      }
+    })();
+  });
+
+  router.get("/metrics", (_req: Request, res: Response) => {
+    void (async () => {
+      try {
+        const counts: Record<PaymentStatus["state"], number> = {
+          pending_deposit: 0,
+          deposit_confirmed: 0,
+          released: 0,
+          failed: 0,
+        };
+        let totalVolumeStroops = 0n;
+        const allPayments = await store.listPayments();
+        for (const payment of allPayments) {
+          counts[payment.state] += 1;
+          try {
+            totalVolumeStroops += BigInt(payment.amount);
+          } catch {}
+        }
+        const events = store.listEvents ? await store.listEvents(200) : [];
+
+        const lines = [
+          "# HELP brazen_store_ready Whether the relayer payment store is reachable (1 = ready, 0 = not ready)",
+          "# TYPE brazen_store_ready gauge",
+          "brazen_store_ready 1",
+          "# HELP brazen_payments_total Total tracked settlement payments by state",
+          "# TYPE brazen_payments_total gauge",
+          `brazen_payments_total{state="pending_deposit"} ${counts.pending_deposit}`,
+          `brazen_payments_total{state="deposit_confirmed"} ${counts.deposit_confirmed}`,
+          `brazen_payments_total{state="released"} ${counts.released}`,
+          `brazen_payments_total{state="failed"} ${counts.failed}`,
+          "# HELP brazen_volume_stroops_total Cumulative settlement volume in 7-decimal stroops",
+          "# TYPE brazen_volume_stroops_total counter",
+          `brazen_volume_stroops_total ${totalVolumeStroops.toString()}`,
+          "# HELP brazen_events_indexed_total Number of Soroban contract events indexed",
+          "# TYPE brazen_events_indexed_total gauge",
+          `brazen_events_indexed_total ${events.length}`,
+          "# HELP brazen_process_uptime_seconds Relayer process uptime in seconds",
+          "# TYPE brazen_process_uptime_seconds gauge",
+          `brazen_process_uptime_seconds ${Math.floor(process.uptime())}`,
+          "",
+        ];
+        res.setHeader("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
+        res.status(200).send(lines.join("\n"));
+      } catch (error) {
+        res.setHeader("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
+        res.status(503).send(`# ERROR ${String(error)}\nbrazen_store_ready 0\n`);
+      }
+    })();
+  });
+
   router.get("/networks", (_req: Request, res: Response) => {
     const sources = SUPPORTED_SOURCE_CHAIN_IDS.map((id) => {
       const net = getStellarNetwork(id);
