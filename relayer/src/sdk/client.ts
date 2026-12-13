@@ -47,6 +47,13 @@ export interface WaitForSettlementOptions {
   timeoutMs?: number;
 }
 
+export interface BatchQuoteResultItem {
+  index: number;
+  viable: boolean;
+  decision?: JsonRouteDecision;
+  error?: string;
+}
+
 export class BrazenApiError extends Error {
   readonly status: number;
   readonly body: unknown;
@@ -142,6 +149,13 @@ export class BrazenClient {
       return { decision: parsed.decision };
     }
     throw new BrazenApiError(res.status, parsed.error ?? `Quote failed (HTTP ${res.status})`, parsed);
+  }
+
+  async batchQuote(requests: PayRequestBody[]): Promise<{ results: BatchQuoteResultItem[] }> {
+    return this.request("/quotes/batch", {
+      method: "POST",
+      body: JSON.stringify({ requests }),
+    });
   }
 
   async pay(payload: PayRequestBody, idempotencyKey: string = randomUUID()): Promise<PayResult> {

@@ -189,6 +189,48 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
+  /quotes/batch:
+    post:
+      summary: Evaluate up to 20 payment quotes in a single request
+      operationId: postBatchQuotes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requests]
+              properties:
+                requests:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items:
+                    $ref: "#/components/schemas/PayRequest"
+      responses:
+        "200":
+          description: Per-item quote evaluation results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        index:
+                          type: integer
+                        viable:
+                          type: boolean
+                        decision:
+                          $ref: "#/components/schemas/RouteDecision"
+                        error:
+                          type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
   /pay:
     post:
       summary: Submit a Stellar Soroban settlement payment

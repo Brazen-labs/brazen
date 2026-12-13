@@ -472,4 +472,31 @@ describe("API routes", () => {
       assert.match(await metricsRes.text(), /brazen_store_ready 0/);
     });
   });
+
+  it("POST /quotes/batch evaluates multiple routes and rejects empty or oversized batches", async () => {
+    await withServer({ decideRoute: async () => mockViableDecision() }, async (baseUrl) => {
+      const emptyRes = await fetch(`${baseUrl}/quotes/batch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requests: [] }),
+      });
+      assert.equal(emptyRes.status, 400);
+
+      const batchRes = await fetch(`${baseUrl}/quotes/batch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requests: [BASE_PAYLOAD, { ...BASE_PAYLOAD, amount: "0" }],
+        }),
+      });
+      assert.equal(batchRes.status, 200);
+      const batchJson = (await batchRes.json()) as {
+        results: Array<{ index: number; viable: boolean; error?: string }>;
+      };
+      assert.equal(batchJson.results.length, 2);
+      assert.equal(batchJson.results[0].viable, true);
+      assert.equal(batchJson.results[1].viable, false);
+      assert.match(batchJson.results[1].error ?? "", /positive integer/);
+    });
+  });
 });

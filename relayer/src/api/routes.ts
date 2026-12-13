@@ -209,6 +209,50 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
     })();
   });
 
+  const MAX_BATCH_QUOTES = 20;
+
+  router.post("/quotes/batch", (req: Request, res: Response) => {
+    const body = req.body as { requests?: Partial<PayRequestBody>[] };
+    if (!Array.isArray(body?.requests) || body.requests.length === 0) {
+      res.status(400).json({ error: "requests must be a non-empty array of quote payloads" });
+      return;
+    }
+    if (body.requests.length > MAX_BATCH_QUOTES) {
+      res.status(400).json({ error: `requests cannot exceed ${MAX_BATCH_QUOTES} items per batch` });
+      return;
+    }
+
+    const requests = body.requests;
+    void (async () => {
+      try {
+        const results = await Promise.all(
+          requests.map(async (item, index) => {
+            const validationError = validatePayRequest(item);
+            if (validationError) {
+              return { index, viable: false, error: validationError };
+            }
+            const payload = item as PayRequestBody;
+            try {
+              const decision = await routeDecider({
+                payer: payload.payer,
+                recipient: payload.recipient,
+                amount: BigInt(payload.amount),
+                fromChainId: payload.fromChainId,
+                toChainId: payload.toChainId,
+              });
+              return { index, viable: decision.viable, decision };
+            } catch (error) {
+              return { index, viable: false, error: String(error) };
+            }
+          }),
+        );
+        res.status(200).json(toJsonSafe({ results }));
+      } catch (error) {
+        res.status(500).json({ error: String(error) });
+      }
+    })();
+  });
+
   router.post("/pay", (req: Request, res: Response) => {
     const body = req.body as Partial<PayRequestBody>;
     const validationError = validatePayRequest(body);
