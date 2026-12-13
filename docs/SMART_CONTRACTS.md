@@ -38,6 +38,10 @@ impl SourceVault {
     ) -> Result<u64, Error>;
     pub fn get_token(env: Env) -> Result<Address, Error>;
     pub fn get_relayer(env: Env) -> Result<Address, Error>;
+    pub fn add_relayer(env: Env, relayer: Address) -> Result<(), Error>;
+    pub fn remove_relayer(env: Env, relayer: Address) -> Result<(), Error>;
+    pub fn is_relayer(env: Env, addr: Address) -> bool;
+    pub fn get_relayer_count(env: Env) -> Result<u32, Error>;
     pub fn get_nonce(env: Env) -> Result<u64, Error>;
 }
 ```
@@ -84,6 +88,7 @@ impl DestPool {
     pub fn remove_relayer(env: Env, relayer: Address) -> Result<(), Error>;
     pub fn is_relayer(env: Env, addr: Address) -> bool;
     pub fn get_relayer_count(env: Env) -> Result<u32, Error>;
+    pub fn preview_release(env: Env, amount: i128) -> Result<(i128, i128), Error>;
 
     pub fn set_fee_bps(env: Env, new_fee_bps: u32) -> Result<(), Error>;
     pub fn pause(env: Env) -> Result<(), Error>;
