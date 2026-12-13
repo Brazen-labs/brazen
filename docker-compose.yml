@@ -1,0 +1,44 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-brazen}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-brazen_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-brazen}
+    ports:
+      - "5432:5432"
+    volumes:
+      - brazen_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-brazen} -d ${POSTGRES_DB:-brazen}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  relayer:
+    build:
+      context: ./relayer
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: 3001
+      DATABASE_URL: postgres://${POSTGRES_USER:-brazen}:${POSTGRES_PASSWORD:-brazen_dev_password}@postgres:5432/${POSTGRES_DB:-brazen}
+      DEST_CHAIN_ID: ${DEST_CHAIN_ID:-1001}
+      DEST_FEE_BPS: ${DEST_FEE_BPS:-50}
+      DEST_POOL_PAUSED: ${DEST_POOL_PAUSED:-false}
+      SOROBAN_RPC_TIMEOUT_MS: ${SOROBAN_RPC_TIMEOUT_MS:-10000}
+      SOURCE_VAULT_CONTRACT_ID: ${SOURCE_VAULT_CONTRACT_ID:-}
+      FUTURENET_SOURCE_VAULT_CONTRACT_ID: ${FUTURENET_SOURCE_VAULT_CONTRACT_ID:-}
+      DEST_POOL_CONTRACT_ID: ${DEST_POOL_CONTRACT_ID:-}
+      STELLAR_USDC_CONTRACT_ID: ${STELLAR_USDC_CONTRACT_ID:-}
+      RELAYER_SECRET_KEY: ${RELAYER_SECRET_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    ports:
+      - "${PORT:-3001}:3001"
+
+volumes:
+  brazen_pgdata:
