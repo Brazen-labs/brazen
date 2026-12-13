@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Brazen Stellar Soroban Relayer API
-  version: 0.2.0
+  version: 0.3.0
   description: >
     Deterministic HTTP settlement API for Brazen on Stellar Soroban. Supports
     human dApp settlements and programmatic autonomous agent-to-agent USDC
