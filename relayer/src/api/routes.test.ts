@@ -14,6 +14,7 @@ import {
   STELLAR_TESTNET_CHAIN_ID,
 } from "../chains/stellar.js";
 import { computeFee, type RouteDecision } from "../agent/router.js";
+import { explainRouteDecision } from "../agent/explain.js";
 import { FilePaymentStore } from "../services/store.js";
 import { createRateLimiter } from "./rate-limit.js";
 import {
@@ -106,6 +107,24 @@ describe("Stellar helpers & computeFee", () => {
     const res = computeFee(100_000_000n, 50n);
     assert.equal(res.feeAmount, 500_000n);
     assert.equal(res.payoutAmount, 99_500_000n);
+  });
+
+  it("explains viable routes and rejection reasons offline", async () => {
+    const prevKey = process.env.ANTHROPIC_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    try {
+      const ok = await explainRouteDecision(mockViableDecision());
+      assert.match(ok, /Settled via Stellar Soroban/);
+      assert.match(ok, /0\.05 USDC/);
+
+      const unsupported = await explainRouteDecision(mockUnviableDecision("UnsupportedSourceChain"));
+      assert.match(unsupported, /Stellar Testnet \(1001\)/);
+
+      const paused = await explainRouteDecision(mockUnviableDecision("PoolPaused"));
+      assert.match(paused, /temporarily paused/);
+    } finally {
+      if (prevKey !== undefined) process.env.ANTHROPIC_API_KEY = prevKey;
+    }
   });
 });
 

@@ -68,14 +68,19 @@ export interface SorobanRpcResponse<T> {
   error?: { code: number; message: string; data?: unknown };
 }
 
+const DEFAULT_RPC_TIMEOUT_MS = 10_000;
+
 export async function sorobanRpcCall<T>(
   rpcUrl: string,
   method: string,
   params?: Record<string, unknown>,
+  timeoutMs = Number(process.env.SOROBAN_RPC_TIMEOUT_MS ?? DEFAULT_RPC_TIMEOUT_MS),
 ): Promise<T> {
+  const effectiveTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_RPC_TIMEOUT_MS;
   const response = await fetch(rpcUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(effectiveTimeout),
     body: JSON.stringify({
       jsonrpc: "2.0",
       id: Date.now(),
