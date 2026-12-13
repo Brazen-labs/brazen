@@ -69,38 +69,81 @@ export interface SorobanRpcResponse<T> {
 }
 
 const DEFAULT_RPC_TIMEOUT_MS = 10_000;
+const DEFAULT_RPC_MAX_RETRIES = 2;
+const DEFAULT_RPC_BASE_DELAY_MS = 200;
+
+export interface SorobanRpcOptions {
+  timeoutMs?: number;
+  maxRetries?: number;
+  baseDelayMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
+function isRetryableHttpStatus(status: number): boolean {
+  return status === 429 || (status >= 500 && status <= 599);
+}
 
 export async function sorobanRpcCall<T>(
   rpcUrl: string,
   method: string,
   params?: Record<string, unknown>,
-  timeoutMs = Number(process.env.SOROBAN_RPC_TIMEOUT_MS ?? DEFAULT_RPC_TIMEOUT_MS),
+  options: SorobanRpcOptions | number = {},
 ): Promise<T> {
-  const effectiveTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_RPC_TIMEOUT_MS;
-  const response = await fetch(rpcUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    signal: AbortSignal.timeout(effectiveTimeout),
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: Date.now(),
-      method,
-      ...(params ? { params } : {}),
-    }),
-  });
+  const opts: SorobanRpcOptions = typeof options === "number" ? { timeoutMs: options } : options;
+  const rawTimeout = opts.timeoutMs ?? Number(process.env.SOROBAN_RPC_TIMEOUT_MS ?? DEFAULT_RPC_TIMEOUT_MS);
+  const effectiveTimeout = Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : DEFAULT_RPC_TIMEOUT_MS;
+  const rawRetries = opts.maxRetries ?? Number(process.env.SOROBAN_RPC_MAX_RETRIES ?? DEFAULT_RPC_MAX_RETRIES);
+  const maxRetries = Number.isFinite(rawRetries) && rawRetries >= 0 ? Math.floor(rawRetries) : DEFAULT_RPC_MAX_RETRIES;
+  const baseDelayMs = opts.baseDelayMs ?? DEFAULT_RPC_BASE_DELAY_MS;
+  const fetchImpl = opts.fetchImpl ?? fetch;
 
-  if (!response.ok) {
-    throw new Error(`Soroban RPC ${method} failed with HTTP ${response.status}`);
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    try {
+      const response = await fetchImpl(rpcUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(effectiveTimeout),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: Date.now(),
+          method,
+          ...(params ? { params } : {}),
+        }),
+      });
+
+      if (!response.ok) {
+        const err = new Error(`Soroban RPC ${method} failed with HTTP ${response.status}`);
+        if (attempt < maxRetries && isRetryableHttpStatus(response.status)) {
+          lastError = err;
+          await new Promise((resolve) => setTimeout(resolve, baseDelayMs * 2 ** attempt));
+          continue;
+        }
+        throw err;
+      }
+
+      const payload = (await response.json()) as SorobanRpcResponse<T>;
+      if (payload.error) {
+        throw new Error(`Soroban RPC ${method} error (${payload.error.code}): ${payload.error.message}`);
+      }
+      if (payload.result === undefined) {
+        throw new Error(`Soroban RPC ${method} returned empty result`);
+      }
+      return payload.result;
+    } catch (error) {
+      lastError = error;
+      const isAppError =
+        error instanceof Error &&
+        (error.message.includes("Soroban RPC") && !error.message.includes("HTTP 429") && !error.message.includes("HTTP 5"));
+      if (isAppError || attempt >= maxRetries) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, baseDelayMs * 2 ** attempt));
+    }
   }
 
-  const payload = (await response.json()) as SorobanRpcResponse<T>;
-  if (payload.error) {
-    throw new Error(`Soroban RPC ${method} error (${payload.error.code}): ${payload.error.message}`);
-  }
-  if (payload.result === undefined) {
-    throw new Error(`Soroban RPC ${method} returned empty result`);
-  }
-  return payload.result;
+  throw lastError instanceof Error ? lastError : new Error(`Soroban RPC ${method} failed`);
 }
 
 export interface LatestLedgerResult {
