@@ -144,7 +144,7 @@ export class BrazenClient {
     throw new BrazenApiError(res.status, parsed.error ?? `Quote failed (HTTP ${res.status})`, parsed);
   }
 
-  async pay(payload: PayRequestBody, idempotencyKey = randomUUID()): Promise<PayResult> {
+  async pay(payload: PayRequestBody, idempotencyKey: string = randomUUID()): Promise<PayResult> {
     return this.request("/pay", {
       method: "POST",
       headers: { "Idempotency-Key": idempotencyKey },
