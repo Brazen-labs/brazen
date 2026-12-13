@@ -1,8 +1,7 @@
 #![no_std]
-#![allow(deprecated)]
 
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, symbol_short, token, Address, Env, String,
+    contract, contracterror, contractevent, contractimpl, contracttype, token, Address, Env, String,
 };
 
 const DAY_IN_LEDGERS: u32 = 17_280;
@@ -49,6 +48,41 @@ enum DataKey {
     Paused,
     TotalDeposited,
     Payment(u64),
+}
+
+#[contractevent(topics = ["pay_req"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PaymentRequestedEvent {
+    #[topic]
+    pub payer: Address,
+    pub recipient: String,
+    pub amount: i128,
+    pub dest_chain_id: u64,
+    pub nonce: u64,
+}
+
+#[contractevent(topics = ["swept"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SweptEvent {
+    #[topic]
+    pub to: Address,
+    pub amount: i128,
+}
+
+#[contractevent(topics = ["relayer"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelayerUpdatedEvent {
+    #[topic]
+    pub owner: Address,
+    pub new_relayer: Address,
+}
+
+#[contractevent(topics = ["own_set"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OwnerUpdatedEvent {
+    #[topic]
+    pub owner: Address,
+    pub new_owner: Address,
 }
 
 #[contract]
@@ -169,10 +203,14 @@ impl SourceVault {
         extend_instance(&env);
 
         // Emit PaymentRequested event
-        env.events().publish(
-            (symbol_short!("pay_req"), payer),
-            (recipient, amount, dest_chain_id, current_nonce),
-        );
+        PaymentRequestedEvent {
+            payer,
+            recipient,
+            amount,
+            dest_chain_id,
+            nonce: current_nonce,
+        }
+        .publish(&env);
 
         Ok(current_nonce)
     }
@@ -204,7 +242,7 @@ impl SourceVault {
 
         extend_instance(&env);
         client.transfer(&env.current_contract_address(), &to, &amount);
-        env.events().publish((symbol_short!("swept"), to), amount);
+        SweptEvent { to, amount }.publish(&env);
         Ok(())
     }
 
@@ -246,8 +284,7 @@ impl SourceVault {
             .instance()
             .set(&DataKey::Relayer, &new_relayer);
         extend_instance(&env);
-        env.events()
-            .publish((symbol_short!("relayer"), owner), new_relayer);
+        RelayerUpdatedEvent { owner, new_relayer }.publish(&env);
         Ok(())
     }
 
@@ -261,8 +298,7 @@ impl SourceVault {
 
         env.storage().instance().set(&DataKey::Owner, &new_owner);
         extend_instance(&env);
-        env.events()
-            .publish((symbol_short!("own_set"), owner), new_owner);
+        OwnerUpdatedEvent { owner, new_owner }.publish(&env);
         Ok(())
     }
 
@@ -329,7 +365,7 @@ impl SourceVault {
 #[cfg(test)]
 mod test {
     use super::*;
-    use soroban_sdk::{testutils::Address as _, Env, String};
+    use soroban_sdk::{testutils::Address as _, testutils::Events as _, Env, String};
 
     fn setup_vault(
         env: &Env,
@@ -471,5 +507,35 @@ mod test {
         let new_owner = Address::generate(&env);
         client.transfer_ownership(&new_owner);
         assert_eq!(client.get_owner(), new_owner);
+    }
+
+    #[test]
+    fn test_contract_events_emitted() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (client, contract_id, _token_client, token_admin, _relayer, _owner) = setup_vault(&env);
+        let payer = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        token_admin.mint(&payer, &1_000);
+
+        let recipient = String::from_str(&env, "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
+        client.deposit(&payer, &recipient, &500, &1001);
+        let deposit_events = env.events().all().filter_by_contract(&contract_id);
+        assert_eq!(deposit_events.events().len(), 1);
+
+        client.sweep(&treasury, &200);
+        let sweep_events = env.events().all().filter_by_contract(&contract_id);
+        assert_eq!(sweep_events.events().len(), 1);
+
+        let next_relayer = Address::generate(&env);
+        client.set_relayer(&next_relayer);
+        let relayer_events = env.events().all().filter_by_contract(&contract_id);
+        assert_eq!(relayer_events.events().len(), 1);
+
+        let next_owner = Address::generate(&env);
+        client.transfer_ownership(&next_owner);
+        let owner_events = env.events().all().filter_by_contract(&contract_id);
+        assert_eq!(owner_events.events().len(), 1);
     }
 }

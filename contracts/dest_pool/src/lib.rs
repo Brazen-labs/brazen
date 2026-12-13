@@ -1,8 +1,7 @@
 #![no_std]
-#![allow(deprecated)]
 
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, symbol_short, token, Address, BytesN, Env,
+    contract, contracterror, contractevent, contractimpl, contracttype, token, Address, BytesN, Env,
 };
 
 const DAY_IN_LEDGERS: u32 = 17_280;
@@ -39,6 +38,57 @@ enum DataKey {
     TotalReleased,
     ReleaseCount,
     ProcessedRef(BytesN<32>),
+}
+
+#[contractevent(topics = ["liq_add"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LiquidityAddedEvent {
+    #[topic]
+    pub provider: Address,
+    pub amount: i128,
+    pub new_balance: i128,
+}
+
+#[contractevent(topics = ["released"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReleasedEvent {
+    #[topic]
+    pub recipient: Address,
+    pub payout: i128,
+    pub fee: i128,
+    pub source_ref: BytesN<32>,
+}
+
+#[contractevent(topics = ["relayer"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelayerUpdatedEvent {
+    #[topic]
+    pub owner: Address,
+    pub new_relayer: Address,
+}
+
+#[contractevent(topics = ["fee_set"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FeeUpdatedEvent {
+    #[topic]
+    pub owner: Address,
+    pub new_fee_bps: u32,
+}
+
+#[contractevent(topics = ["own_set"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OwnerUpdatedEvent {
+    #[topic]
+    pub owner: Address,
+    pub new_owner: Address,
+}
+
+#[contractevent(topics = ["withdraw"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WithdrawnEvent {
+    #[topic]
+    pub to: Address,
+    pub amount: i128,
 }
 
 #[contract]
@@ -99,8 +149,12 @@ impl DestPool {
         extend_instance(&env);
 
         let new_balance = client.balance(&env.current_contract_address());
-        env.events()
-            .publish((symbol_short!("liq_add"), provider), (amount, new_balance));
+        LiquidityAddedEvent {
+            provider,
+            amount,
+            new_balance,
+        }
+        .publish(&env);
 
         Ok(new_balance)
     }
@@ -206,10 +260,13 @@ impl DestPool {
         client.transfer(&env.current_contract_address(), &recipient, &payout);
 
         // Emit Released event
-        env.events().publish(
-            (symbol_short!("released"), recipient),
-            (payout, fee, source_ref),
-        );
+        ReleasedEvent {
+            recipient,
+            payout,
+            fee,
+            source_ref,
+        }
+        .publish(&env);
 
         Ok(payout)
     }
@@ -227,8 +284,7 @@ impl DestPool {
             .instance()
             .set(&DataKey::Relayer, &new_relayer);
         extend_instance(&env);
-        env.events()
-            .publish((symbol_short!("relayer"), owner), new_relayer);
+        RelayerUpdatedEvent { owner, new_relayer }.publish(&env);
         Ok(())
     }
 
@@ -249,8 +305,7 @@ impl DestPool {
             .instance()
             .set(&DataKey::FeeBps, &new_fee_bps);
         extend_instance(&env);
-        env.events()
-            .publish((symbol_short!("fee_set"), owner), new_fee_bps);
+        FeeUpdatedEvent { owner, new_fee_bps }.publish(&env);
         Ok(())
     }
 
@@ -265,8 +320,7 @@ impl DestPool {
 
         env.storage().instance().set(&DataKey::Owner, &new_owner);
         extend_instance(&env);
-        env.events()
-            .publish((symbol_short!("own_set"), owner), new_owner);
+        OwnerUpdatedEvent { owner, new_owner }.publish(&env);
         Ok(())
     }
 
@@ -339,8 +393,7 @@ impl DestPool {
         extend_instance(&env);
 
         client.transfer(&env.current_contract_address(), &to, &amount);
-        env.events()
-            .publish((symbol_short!("withdraw"), to), amount);
+        WithdrawnEvent { to, amount }.publish(&env);
         Ok(())
     }
 
@@ -420,7 +473,7 @@ impl DestPool {
 #[cfg(test)]
 mod test {
     use super::*;
-    use soroban_sdk::{testutils::Address as _, BytesN, Env};
+    use soroban_sdk::{testutils::Address as _, testutils::Events as _, BytesN, Env};
 
     fn setup_pool(
         env: &Env,
@@ -590,5 +643,34 @@ mod test {
             client.try_release(&recipient, &0, &BytesN::from_array(&env, &[10u8; 32])),
             Err(Ok(Error::ZeroAmount))
         );
+    }
+
+    #[test]
+    fn test_contract_events_emitted() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (client, contract_id, _token_client, token_admin, _relayer, owner) =
+            setup_pool(&env, 50);
+        let lp = Address::generate(&env);
+        let recipient = Address::generate(&env);
+        token_admin.mint(&lp, &5_000);
+
+        client.add_liquidity(&lp, &3_000);
+        let liq_events = env.events().all().filter_by_contract(&contract_id);
+        assert_eq!(liq_events.events().len(), 1);
+
+        let source_ref = BytesN::from_array(&env, &[42u8; 32]);
+        client.release(&recipient, &1_000, &source_ref);
+        let release_events = env.events().all().filter_by_contract(&contract_id);
+        assert_eq!(release_events.events().len(), 1);
+
+        client.set_fee_bps(&75);
+        let fee_events = env.events().all().filter_by_contract(&contract_id);
+        assert_eq!(fee_events.events().len(), 1);
+
+        client.withdraw_fees(&owner, &5);
+        let withdraw_events = env.events().all().filter_by_contract(&contract_id);
+        assert_eq!(withdraw_events.events().len(), 1);
     }
 }
