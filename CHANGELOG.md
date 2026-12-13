@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Batch Quote API & SDK (`relayer/`):** Added `POST /quotes/batch` (1–20 parallel route evaluations) and `BrazenClient.batchQuote()` (#46).
+- **Circuit-Breaker Events (`contracts/`):** Emitted typed `PausedEvent` (`paused`) and `UnpausedEvent` (`unpaused`) in both `source_vault` and `dest_pool` (#47).
+- **Dashboard Live Ops (`frontend/`):** Added 10s auto-refresh toggle and click-to-copy payment IDs in `/dashboard`.
+
 ## [0.3.0] - 2026-12-13
 
 ### Added
