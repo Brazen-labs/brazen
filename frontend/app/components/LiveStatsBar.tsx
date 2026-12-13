@@ -36,10 +36,17 @@ export default function LiveStatsBar() {
     };
   }, []);
 
-  const volumeDisplay =
-    live && BigInt(live.totalVolumeStroops) > BigInt(0)
-      ? `${formatStroops(BigInt(live.totalVolumeStroops), STELLAR_DECIMALS)}`
-      : "1,240+";
+  let volumeDisplay = "1,240+";
+  if (live?.totalVolumeStroops) {
+    try {
+      const parsed = BigInt(live.totalVolumeStroops);
+      if (parsed > BigInt(0)) {
+        volumeDisplay = formatStroops(parsed, STELLAR_DECIMALS);
+      }
+    } catch {
+      // Keep baseline metric if relayer returns a malformed value.
+    }
+  }
 
   const networksCount = live?.supportedSourceChains?.length
     ? String(live.supportedSourceChains.length)

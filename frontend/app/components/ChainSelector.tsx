@@ -22,8 +22,18 @@ export default function ChainSelector({ selected, onChange, disabled }: ChainSel
       }
     }
 
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOpen(false);
+      }
+    }
+
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
   }, [open]);
 
   const networks = Object.keys(STELLAR_NETWORKS) as StellarSourceNetwork[];
@@ -36,6 +46,7 @@ export default function ChainSelector({ selected, onChange, disabled }: ChainSel
           type="button"
           onClick={() => setOpen((prev) => !prev)}
           aria-expanded={open}
+          aria-haspopup="listbox"
           disabled={disabled}
           className="inline-flex items-center gap-2 rounded-full border border-border bg-white px-4 py-2.5 text-base font-medium text-ink transition-colors hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50"
         >
@@ -58,11 +69,17 @@ export default function ChainSelector({ selected, onChange, disabled }: ChainSel
         </button>
 
         {open && (
-          <div className="absolute left-0 top-full z-10 mt-2 w-52 overflow-hidden rounded-xl border border-border bg-white shadow-sm">
+          <div
+            role="listbox"
+            aria-label="Select source Stellar network"
+            className="absolute left-0 top-full z-10 mt-2 w-52 overflow-hidden rounded-xl border border-border bg-white shadow-sm"
+          >
             {networks.map((chain) => (
               <button
                 key={chain}
                 type="button"
+                role="option"
+                aria-selected={chain === selected}
                 onClick={() => {
                   onChange(chain);
                   setOpen(false);

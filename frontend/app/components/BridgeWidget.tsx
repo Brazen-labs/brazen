@@ -270,9 +270,25 @@ export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
         )}
 
         <div>
-          <label htmlFor="recipient" className="block text-base font-medium text-ink">
-            Recipient (Stellar Address)
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="recipient" className="block text-base font-medium text-ink">
+              Recipient (Stellar Address)
+            </label>
+            {recipientTouched && publicKey && recipient.trim() !== publicKey && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLiveQuote(null);
+                  setRecipientTouched(false);
+                  setRecipientInput("");
+                }}
+                disabled={isBusy}
+                className="text-xs font-medium text-accent hover:underline disabled:opacity-50"
+              >
+                Use my wallet
+              </button>
+            )}
+          </div>
           <input
             id="recipient"
             type="text"
