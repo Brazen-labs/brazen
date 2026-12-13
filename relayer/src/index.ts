@@ -3,7 +3,8 @@ import express from "express";
 import { createApiRouter, SUPPORTED_SOURCE_CHAIN_IDS } from "./api/routes.js";
 import { createRateLimiter } from "./api/rate-limit.js";
 import { DEST_CHAIN_ID } from "./agent/router.js";
-import { FilePaymentStore, MemoryPaymentStore } from "./services/store.js";
+import { FilePaymentStore, MemoryPaymentStore, type PaymentStore } from "./services/store.js";
+import { PostgresPaymentStore } from "./services/postgres-store.js";
 import {
   watchStellarDestPoolReleases,
   watchStellarFuturenetDeposits,
@@ -25,10 +26,23 @@ app.use((req, res, next) => {
   next();
 });
 
+const storeBackend: "postgres" | "file" | "memory" = process.env.DATABASE_URL
+  ? "postgres"
+  : process.env.PAYMENT_STORE_PATH
+    ? "file"
+    : "memory";
+
+const store: PaymentStore = process.env.DATABASE_URL
+  ? new PostgresPaymentStore(process.env.DATABASE_URL)
+  : process.env.PAYMENT_STORE_PATH
+    ? new FilePaymentStore(process.env.PAYMENT_STORE_PATH)
+    : new MemoryPaymentStore();
+
 app.get("/health", (_req, res) => {
   res.json({
     status: "ok",
     network: "stellar",
+    storeBackend,
     uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
     supportedSourceChains: SUPPORTED_SOURCE_CHAIN_IDS,
     destChainId: DEST_CHAIN_ID,
@@ -39,32 +53,50 @@ const rateLimitMax = Number(process.env.RATE_LIMIT_MAX ?? 120);
 const rateLimitWindowMs = Number(process.env.RATE_LIMIT_WINDOW_MS ?? 60_000);
 app.use(createRateLimiter({ max: rateLimitMax, windowMs: rateLimitWindowMs }));
 
-const store = process.env.PAYMENT_STORE_PATH
-  ? new FilePaymentStore(process.env.PAYMENT_STORE_PATH)
-  : new MemoryPaymentStore();
-
 app.use(createApiRouter({ store }));
 
 const port = Number(process.env.PORT ?? 3001);
 
-app.listen(port, () => {
-  console.log(`Brazen Stellar relayer listening on port ${port}`);
+async function start() {
+  if (store.init) {
+    await store.init();
+  }
 
-  watchStellarTestnetDeposits((event) => {
-    console.log(
-      `[soroban:testnet] source_vault event contract=${event.contractId} ledger=${event.ledger} tx=${event.txHash}`,
-    );
+  const server = app.listen(port, () => {
+    console.log(`Brazen Stellar relayer listening on port ${port} (store=${storeBackend})`);
+
+    watchStellarTestnetDeposits((event) => {
+      console.log(
+        `[soroban:testnet] source_vault event contract=${event.contractId} ledger=${event.ledger} tx=${event.txHash}`,
+      );
+    }, store);
+
+    watchStellarFuturenetDeposits((event) => {
+      console.log(
+        `[soroban:futurenet] source_vault event contract=${event.contractId} ledger=${event.ledger} tx=${event.txHash}`,
+      );
+    }, store);
+
+    watchStellarDestPoolReleases((event) => {
+      console.log(
+        `[soroban:dest] dest_pool event contract=${event.contractId} ledger=${event.ledger} tx=${event.txHash}`,
+      );
+    }, store);
   });
 
-  watchStellarFuturenetDeposits((event) => {
-    console.log(
-      `[soroban:futurenet] source_vault event contract=${event.contractId} ledger=${event.ledger} tx=${event.txHash}`,
-    );
-  });
+  const shutdown = async () => {
+    server.close();
+    if (store.close) {
+      await store.close();
+    }
+    process.exit(0);
+  };
 
-  watchStellarDestPoolReleases((event) => {
-    console.log(
-      `[soroban:dest] dest_pool event contract=${event.contractId} ledger=${event.ledger} tx=${event.txHash}`,
-    );
-  });
+  process.once("SIGINT", () => void shutdown());
+  process.once("SIGTERM", () => void shutdown());
+}
+
+void start().catch((error) => {
+  console.error("Failed to start Brazen Stellar relayer:", error);
+  process.exit(1);
 });
