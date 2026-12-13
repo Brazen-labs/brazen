@@ -4,6 +4,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { createApiRouter, SUPPORTED_SOURCE_CHAIN_IDS } from "./api/routes.js";
 import { createRateLimiter } from "./api/rate-limit.js";
 import { DEST_CHAIN_ID } from "./agent/router.js";
+import { validateRelayerConfig } from "./config.js";
 import { FilePaymentStore, MemoryPaymentStore, type PaymentStore } from "./services/store.js";
 import { PostgresPaymentStore } from "./services/postgres-store.js";
 import {
@@ -79,6 +80,14 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 const port = Number(process.env.PORT ?? 3001);
 
 async function start() {
+  const { errors, warnings } = validateRelayerConfig();
+  for (const warning of warnings) {
+    console.warn(`[config:warn] ${warning}`);
+  }
+  if (errors.length > 0) {
+    throw new Error(`Invalid relayer configuration:\n- ${errors.join("\n- ")}`);
+  }
+
   if (store.init) {
     await store.init();
   }
