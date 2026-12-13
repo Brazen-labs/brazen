@@ -30,18 +30,18 @@ describe("frontend Stellar helpers", () => {
   });
 
   it("parses and formats 7-decimal USDC stroops accurately", () => {
-    assert.equal(parseStroops("10"), 100_000_000n);
-    assert.equal(parseStroops("9.95"), 99_500_000n);
-    assert.equal(parseStroops("0.0000001"), 1n);
+    assert.equal(parseStroops("10"), BigInt(100_000_000));
+    assert.equal(parseStroops("9.95"), BigInt(99_500_000));
+    assert.equal(parseStroops("0.0000001"), BigInt(1));
     assert.equal(parseStroops("0.00000001"), null); // > 7 decimals
     assert.equal(parseStroops("0"), null);
     assert.equal(parseStroops("-5"), null);
     assert.equal(parseStroops("abc"), null);
 
-    assert.equal(formatStroops(100_000_000n), "10");
-    assert.equal(formatStroops(99_500_000n), "9.95");
-    assert.equal(formatStroops(1n), "0.0000001");
-    assert.equal(formatStroops(-500_000n), "-0.05");
+    assert.equal(formatStroops(BigInt(100_000_000)), "10");
+    assert.equal(formatStroops(BigInt(99_500_000)), "9.95");
+    assert.equal(formatStroops(BigInt(1)), "0.0000001");
+    assert.equal(formatStroops(BigInt(-500_000)), "-0.05");
   });
 
   it("resolves Stellar Testnet and Futurenet network metadata", () => {
