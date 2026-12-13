@@ -14,9 +14,23 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://brazen.vercel.app"),
   title: "Brazen — Gasless cross-chain stablecoin settlement",
   description:
     "Move stablecoins across chains, gaslessly, in seconds. Settlement infrastructure other agents can pay through.",
+  openGraph: {
+    title: "Brazen — Gasless cross-chain stablecoin settlement",
+    description:
+      "Stellar Soroban smart contracts, AI-routed cross-chain USDC rails for humans and autonomous agents.",
+    siteName: "Brazen",
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Brazen — Gasless cross-chain stablecoin settlement",
+    description:
+      "Stellar Soroban smart contracts, AI-routed cross-chain USDC rails for humans and autonomous agents.",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
