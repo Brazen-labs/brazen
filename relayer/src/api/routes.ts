@@ -146,9 +146,9 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
         signedXdr: body.signedXdr,
       });
 
-      const current = store.getPayment(id);
+      const current = await store.getPayment(id);
       if (current) {
-        store.setPayment({ ...current, state: "deposit_confirmed", sourceTxHash });
+        await store.setPayment({ ...current, state: "deposit_confirmed", sourceTxHash });
       }
 
       const { txHash: destTxHash } = await submitRelease(
@@ -159,9 +159,9 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
       );
       const explanation = await explainRouteDecision(decision);
 
-      const afterDeposit = store.getPayment(id);
+      const afterDeposit = await store.getPayment(id);
       if (afterDeposit) {
-        store.setPayment({
+        await store.setPayment({
           ...afterDeposit,
           state: "released",
           sourceTxHash,
@@ -170,9 +170,9 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
         });
       }
     } catch (error) {
-      const current = store.getPayment(id);
+      const current = await store.getPayment(id);
       if (current) {
-        store.setPayment({ ...current, state: "failed", error: String(error) });
+        await store.setPayment({ ...current, state: "failed", error: String(error) });
       }
     }
   }
@@ -216,28 +216,28 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
     const rawKey = req.header("idempotency-key")?.trim();
     const fingerprint = payloadFingerprint(payload);
 
-    if (rawKey) {
-      const existing = store.getIdempotency(rawKey);
-      if (existing) {
-        if (existing.fingerprint !== fingerprint) {
-          res.status(409).json({
-            error: "Idempotency-Key already used with a different payment payload",
-          });
-          return;
-        }
-        res.status(200).json(
-          toJsonSafe({
-            id: existing.id,
-            decision: existing.decision,
-            replayed: true,
-          }),
-        );
-        return;
-      }
-    }
-
     void (async () => {
       try {
+        if (rawKey) {
+          const existing = await store.getIdempotency(rawKey);
+          if (existing) {
+            if (existing.fingerprint !== fingerprint) {
+              res.status(409).json({
+                error: "Idempotency-Key already used with a different payment payload",
+              });
+              return;
+            }
+            res.status(200).json(
+              toJsonSafe({
+                id: existing.id,
+                decision: existing.decision,
+                replayed: true,
+              }),
+            );
+            return;
+          }
+        }
+
         const decision = await routeDecider({
           payer: payload.payer,
           recipient: payload.recipient,
@@ -252,7 +252,7 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
         }
 
         const id = randomUUID();
-        store.setPayment({
+        await store.setPayment({
           id,
           state: "pending_deposit",
           payer: payload.payer,
@@ -264,7 +264,7 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
         });
 
         if (rawKey) {
-          store.setIdempotency(rawKey, { id, fingerprint, decision });
+          await store.setIdempotency(rawKey, { id, fingerprint, decision });
         }
 
         res.status(202).json(toJsonSafe({ id, decision }));
@@ -305,57 +305,88 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
   });
 
   router.get("/stats", (_req: Request, res: Response) => {
-    let releasedCount = 0;
-    let failedCount = 0;
-    let pendingCount = 0;
-    let totalVolumeStroops = 0n;
-
-    const allPayments = store.listPayments();
-    for (const payment of allPayments) {
+    void (async () => {
       try {
-        totalVolumeStroops += BigInt(payment.amount);
-      } catch {}
-      if (payment.state === "released") releasedCount += 1;
-      else if (payment.state === "failed") failedCount += 1;
-      else pendingCount += 1;
-    }
+        let releasedCount = 0;
+        let failedCount = 0;
+        let pendingCount = 0;
+        let totalVolumeStroops = 0n;
 
-    res.json(
-      toJsonSafe({
-        totalPayments: allPayments.length,
-        releasedCount,
-        failedCount,
-        pendingCount,
-        totalVolumeStroops,
-        decimals: STELLAR_DECIMALS,
-        supportedSourceChains: SUPPORTED_SOURCE_CHAIN_IDS,
-        destChainId: DEST_CHAIN_ID,
-      }),
-    );
+        const allPayments = await store.listPayments();
+        for (const payment of allPayments) {
+          try {
+            totalVolumeStroops += BigInt(payment.amount);
+          } catch {}
+          if (payment.state === "released") releasedCount += 1;
+          else if (payment.state === "failed") failedCount += 1;
+          else pendingCount += 1;
+        }
+
+        res.json(
+          toJsonSafe({
+            totalPayments: allPayments.length,
+            releasedCount,
+            failedCount,
+            pendingCount,
+            totalVolumeStroops,
+            decimals: STELLAR_DECIMALS,
+            supportedSourceChains: SUPPORTED_SOURCE_CHAIN_IDS,
+            destChainId: DEST_CHAIN_ID,
+          }),
+        );
+      } catch (error) {
+        res.status(500).json({ error: String(error) });
+      }
+    })();
   });
 
   router.get("/payments", (req: Request, res: Response) => {
-    const payerFilter = typeof req.query.payer === "string" ? req.query.payer.trim() : null;
-    const recipientFilter = typeof req.query.recipient === "string" ? req.query.recipient.trim() : null;
-    const stateFilter = typeof req.query.state === "string" ? req.query.state : null;
-    const rawLimit = Number(req.query.limit ?? 50);
-    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 100) : 50;
+    void (async () => {
+      try {
+        const payerFilter = typeof req.query.payer === "string" ? req.query.payer.trim() : null;
+        const recipientFilter = typeof req.query.recipient === "string" ? req.query.recipient.trim() : null;
+        const stateFilter = typeof req.query.state === "string" ? req.query.state : null;
+        const rawLimit = Number(req.query.limit ?? 50);
+        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 100) : 50;
 
-    let items = store.listPayments().sort((a, b) => b.createdAt - a.createdAt);
-    if (payerFilter) items = items.filter((p) => p.payer === payerFilter);
-    if (recipientFilter) items = items.filter((p) => p.recipient === recipientFilter);
-    if (stateFilter) items = items.filter((p) => p.state === stateFilter);
+        let items = (await store.listPayments()).sort((a, b) => b.createdAt - a.createdAt);
+        if (payerFilter) items = items.filter((p) => p.payer === payerFilter);
+        if (recipientFilter) items = items.filter((p) => p.recipient === recipientFilter);
+        if (stateFilter) items = items.filter((p) => p.state === stateFilter);
 
-    res.json(toJsonSafe({ data: items.slice(0, limit), total: items.length }));
+        res.json(toJsonSafe({ data: items.slice(0, limit), total: items.length }));
+      } catch (error) {
+        res.status(500).json({ error: String(error) });
+      }
+    })();
+  });
+
+  router.get("/events", (req: Request, res: Response) => {
+    void (async () => {
+      try {
+        const rawLimit = Number(req.query.limit ?? 50);
+        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 200) : 50;
+        const events = store.listEvents ? await store.listEvents(limit) : [];
+        res.json(toJsonSafe({ data: events, total: events.length }));
+      } catch (error) {
+        res.status(500).json({ error: String(error) });
+      }
+    })();
   });
 
   router.get("/status/:id", (req: Request, res: Response) => {
-    const status = store.getPayment(req.params.id);
-    if (!status) {
-      res.status(404).json({ error: `No payment found with id ${req.params.id}` });
-      return;
-    }
-    res.json(toJsonSafe(status));
+    void (async () => {
+      try {
+        const status = await store.getPayment(req.params.id);
+        if (!status) {
+          res.status(404).json({ error: `No payment found with id ${req.params.id}` });
+          return;
+        }
+        res.json(toJsonSafe(status));
+      } catch (error) {
+        res.status(500).json({ error: String(error) });
+      }
+    })();
   });
 
   return router;
