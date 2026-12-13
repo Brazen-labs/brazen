@@ -1,5 +1,5 @@
 import "dotenv/config";
-import express from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 import { createApiRouter, SUPPORTED_SOURCE_CHAIN_IDS } from "./api/routes.js";
 import { createRateLimiter } from "./api/rate-limit.js";
 import { DEST_CHAIN_ID } from "./agent/router.js";
@@ -54,6 +54,19 @@ const rateLimitWindowMs = Number(process.env.RATE_LIMIT_WINDOW_MS ?? 60_000);
 app.use(createRateLimiter({ max: rateLimitMax, windowMs: rateLimitWindowMs }));
 
 app.use(createApiRouter({ store }));
+
+app.use((_req: Request, res: Response) => {
+  res.status(404).json({ error: "Route not found" });
+});
+
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  void _next;
+  if (err instanceof SyntaxError && "status" in err && (err as { status?: number }).status === 400) {
+    res.status(400).json({ error: "Invalid JSON payload" });
+    return;
+  }
+  res.status(500).json({ error: "Internal server error" });
+});
 
 const port = Number(process.env.PORT ?? 3001);
 
