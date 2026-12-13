@@ -75,6 +75,7 @@ Relayer endpoints:
 - `POST /quote` — dry-run route & fee evaluation without executing a transfer
 - `POST /pay` — submit a Stellar settlement payment (supports `Idempotency-Key` header for safe retries)
 - `GET /payments` — list recent payments (filterable by `payer`, `recipient`, `state`, `limit`)
+- `GET /events` — list recently indexed Soroban contract events
 - `GET /status/:id` — inspect a single payment's settlement status
 
 ### Frontend dApp

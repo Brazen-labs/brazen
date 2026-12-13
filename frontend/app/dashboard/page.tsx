@@ -13,6 +13,7 @@ import {
 const RELAYER_API_URL = process.env.NEXT_PUBLIC_RELAYER_API_URL;
 
 type FilterMode = "all" | "self" | "third-party";
+type StateFilter = "all" | "released" | "pending" | "failed";
 
 interface PaymentItem {
   id: string;
@@ -31,6 +32,8 @@ export default function DashboardPage() {
   const [rows, setRows] = useState<PaymentItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterMode>("all");
+  const [stateFilter, setStateFilter] = useState<StateFilter>("all");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [refreshTick, setRefreshTick] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -81,6 +84,17 @@ export default function DashboardPage() {
         if (filter === "self" && !isSelf) return false;
         if (filter === "third-party" && isSelf) return false;
       }
+      if (stateFilter !== "all") {
+        if (stateFilter === "released" && row.state !== "released") return false;
+        if (stateFilter === "failed" && row.state !== "failed") return false;
+        if (
+          stateFilter === "pending" &&
+          row.state !== "pending_deposit" &&
+          row.state !== "deposit_confirmed"
+        ) {
+          return false;
+        }
+      }
       if (query) {
         return (
           row.payer.toLowerCase().includes(query) ||
@@ -90,7 +104,19 @@ export default function DashboardPage() {
       }
       return true;
     });
-  }, [rows, filter, searchQuery]);
+  }, [rows, filter, stateFilter, searchQuery]);
+
+  async function handleCopy(key: string, value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      setTimeout(() => {
+        setCopiedKey((current) => (current === key ? null : current));
+      }, 1500);
+    } catch {
+      // Clipboard API unavailable in non-secure context.
+    }
+  }
 
   function handleExportCsv() {
     if (!filteredRows || filteredRows.length === 0) return;
@@ -223,6 +249,17 @@ export default function DashboardPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={stateFilter}
+                  onChange={(e) => setStateFilter(e.target.value as StateFilter)}
+                  aria-label="Filter settlements by status"
+                  className="rounded-full border border-border bg-white px-3.5 py-1.5 text-sm font-medium text-ink outline-none focus:border-accent"
+                >
+                  <option value="all">All statuses</option>
+                  <option value="released">Released</option>
+                  <option value="pending">Pending</option>
+                  <option value="failed">Failed</option>
+                </select>
                 <input
                   type="search"
                   value={searchQuery}
@@ -287,10 +324,28 @@ export default function DashboardPage() {
                             </span>
                           </td>
                           <td className="px-4 py-3 font-mono text-sm text-ink">
-                            {truncateStellarAddress(row.payer)}
+                            <button
+                              type="button"
+                              onClick={() => void handleCopy(`${row.id}:payer`, row.payer)}
+                              title={`Copy payer address: ${row.payer}`}
+                              className="hover:text-accent transition-colors"
+                            >
+                              {copiedKey === `${row.id}:payer`
+                                ? "Copied!"
+                                : truncateStellarAddress(row.payer)}
+                            </button>
                           </td>
                           <td className="px-4 py-3 font-mono text-sm text-ink">
-                            {truncateStellarAddress(row.recipient)}
+                            <button
+                              type="button"
+                              onClick={() => void handleCopy(`${row.id}:recipient`, row.recipient)}
+                              title={`Copy recipient address: ${row.recipient}`}
+                              className="hover:text-accent transition-colors"
+                            >
+                              {copiedKey === `${row.id}:recipient`
+                                ? "Copied!"
+                                : truncateStellarAddress(row.recipient)}
+                            </button>
                           </td>
                           <td className="px-4 py-3">
                             {isSelf ? (

@@ -42,11 +42,13 @@ export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
   const [formError, setFormError] = useState<string | null>(null);
   const [sourceChain, setSourceChain] = useState<StellarSourceNetwork>("stellarTestnet");
   const [liveQuote, setLiveQuote] = useState<LiveQuoteDecision | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
 
   const activeNetwork = STELLAR_NETWORKS[sourceChain];
 
   function handleChainChange(next: StellarSourceNetwork) {
     setFormError(null);
+    setLiveQuote(null);
     setSourceChain(next);
     setNetworkChainId(STELLAR_NETWORKS[next].chainId);
   }
@@ -66,6 +68,7 @@ export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
     }
     let cancelled = false;
     const timer = setTimeout(async () => {
+      setQuoteLoading(true);
       try {
         const res = await fetch(`${RELAYER_API_URL}/quote`, {
           method: "POST",
@@ -85,12 +88,15 @@ export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
         }
       } catch {
         // Keep local fee estimate when relayer is unreachable.
+      } finally {
+        if (!cancelled) setQuoteLoading(false);
       }
     }, 350);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      setQuoteLoading(false);
     };
   }, [activeNetwork.chainId, amountStroops, publicKey, recipient, recipientIsValid]);
 
@@ -117,6 +123,7 @@ export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
     Boolean(publicKey) &&
     amountStroops !== null &&
     recipientIsValid &&
+    effectiveQuote?.viable !== false &&
     !isBusy;
 
   async function handleSubmit(event: React.FormEvent) {
@@ -218,7 +225,10 @@ export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
               step="any"
               placeholder="10.0"
               value={amount}
-              onChange={(event) => setAmount(event.target.value)}
+              onChange={(event) => {
+                setLiveQuote(null);
+                setAmount(event.target.value);
+              }}
               disabled={!isConnected || isBusy}
               className="w-full rounded-xl border border-border px-4 py-3 text-base text-ink outline-none focus:border-accent disabled:bg-gray-50 disabled:text-body"
             />
@@ -230,7 +240,11 @@ export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
             <div className="flex items-center justify-between gap-3">
               <span className="text-base font-medium text-ink">
                 Recipient receives
-                {effectiveQuote ? (
+                {quoteLoading ? (
+                  <span className="ml-2 rounded-full bg-white px-2 py-0.5 text-xs font-medium text-body">
+                    Updating quote...
+                  </span>
+                ) : effectiveQuote ? (
                   <span className="ml-2 rounded-full bg-white px-2 py-0.5 text-xs font-medium text-accent">
                     Live quote
                   </span>
@@ -265,6 +279,7 @@ export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
             placeholder="G..."
             value={recipient}
             onChange={(event) => {
+              setLiveQuote(null);
               setRecipientTouched(true);
               setRecipientInput(event.target.value);
             }}

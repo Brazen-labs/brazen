@@ -93,14 +93,30 @@ export default function StatusTracker({ paymentId }: { paymentId: string }) {
   const [status, setStatus] = useState<PaymentStatus | null>(null);
   const [failureCount, setFailureCount] = useState(0);
   const [notFound, setNotFound] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     let intervalId: ReturnType<typeof setInterval> | null = null;
+    let consecutiveFailures = 0;
+
+    const recordFailure = () => {
+      consecutiveFailures += 1;
+      setFailureCount(consecutiveFailures);
+      if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES && intervalId) {
+        clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
 
     const poll = async () => {
       if (!RELAYER_URL) {
+        consecutiveFailures = MAX_CONSECUTIVE_FAILURES;
         setFailureCount(MAX_CONSECUTIVE_FAILURES);
+        if (intervalId) {
+          clearInterval(intervalId);
+          intervalId = null;
+        }
         return;
       }
       try {
@@ -110,27 +126,34 @@ export default function StatusTracker({ paymentId }: { paymentId: string }) {
 
         if (res.status === 404) {
           setNotFound(true);
-          if (intervalId) clearInterval(intervalId);
+          if (intervalId) {
+            clearInterval(intervalId);
+            intervalId = null;
+          }
           return;
         }
 
         if (!res.ok) {
-          setFailureCount((count) => count + 1);
+          recordFailure();
           return;
         }
 
         const data = (await res.json()) as PaymentStatus;
         if (cancelled) return;
 
+        consecutiveFailures = 0;
         setFailureCount(0);
         setStatus(data);
 
         if (data.state === "released" || data.state === "failed") {
-          if (intervalId) clearInterval(intervalId);
+          if (intervalId) {
+            clearInterval(intervalId);
+            intervalId = null;
+          }
         }
       } catch {
         if (!cancelled) {
-          setFailureCount((count) => count + 1);
+          recordFailure();
         }
       }
     };
@@ -142,7 +165,13 @@ export default function StatusTracker({ paymentId }: { paymentId: string }) {
       cancelled = true;
       if (intervalId) clearInterval(intervalId);
     };
-  }, [paymentId]);
+  }, [paymentId, retryTick]);
+
+  function handleRetry() {
+    setNotFound(false);
+    setFailureCount(0);
+    setRetryTick((t) => t + 1);
+  }
 
   const connectionLost = notFound || failureCount >= MAX_CONSECUTIVE_FAILURES;
 
@@ -157,6 +186,15 @@ export default function StatusTracker({ paymentId }: { paymentId: string }) {
             ? "The relayer doesn't recognize this payment id. It may have restarted, or the id may be incorrect."
             : "We couldn't reach the relayer after several attempts. Check that it's running."}
         </p>
+        {!notFound && (
+          <button
+            type="button"
+            onClick={handleRetry}
+            className="mt-4 rounded-full border border-border bg-white px-4 py-2 text-sm font-medium text-ink transition-colors hover:border-accent hover:text-accent"
+          >
+            Retry connection
+          </button>
+        )}
       </div>
     );
   }
@@ -180,6 +218,13 @@ export default function StatusTracker({ paymentId }: { paymentId: string }) {
           We couldn&apos;t reach the relayer after several attempts. The last known state was &ldquo;
           {status.state}&rdquo;.
         </p>
+        <button
+          type="button"
+          onClick={handleRetry}
+          className="mt-4 rounded-full border border-border bg-white px-4 py-2 text-sm font-medium text-ink transition-colors hover:border-accent hover:text-accent"
+        >
+          Retry connection
+        </button>
       </div>
     );
   }
