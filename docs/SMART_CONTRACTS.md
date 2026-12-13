@@ -1,6 +1,6 @@
 # Smart Contracts (Stellar Soroban)
 
-Brazen contracts are written in Rust using the `soroban-sdk` (v27+) and compiled to WebAssembly for execution on the Stellar network.
+Brazen contracts are written in Rust using the `soroban-sdk` (v30) with typed `#[contractevent]` structs and compiled to WebAssembly for execution on the Stellar network.
 
 ---
 
@@ -72,6 +72,19 @@ impl DestPool {
         source_ref: BytesN<32>,
     ) -> Result<i128, Error>;
 
+    pub fn release_by_relayer(
+        env: Env,
+        relayer: Address,
+        recipient: Address,
+        amount: i128,
+        source_ref: BytesN<32>,
+    ) -> Result<i128, Error>;
+
+    pub fn add_relayer(env: Env, relayer: Address) -> Result<(), Error>;
+    pub fn remove_relayer(env: Env, relayer: Address) -> Result<(), Error>;
+    pub fn is_relayer(env: Env, addr: Address) -> bool;
+    pub fn get_relayer_count(env: Env) -> Result<u32, Error>;
+
     pub fn set_fee_bps(env: Env, new_fee_bps: u32) -> Result<(), Error>;
     pub fn pause(env: Env) -> Result<(), Error>;
     pub fn unpause(env: Env) -> Result<(), Error>;
@@ -80,8 +93,9 @@ impl DestPool {
 ```
 
 - **Authentication**:
-  - `release()` requires `relayer.require_auth()`.
-  - Administrative operations (`pause`, `unpause`, `withdraw_fees`, `set_fee_bps`) require `owner.require_auth()`.
+  - `release()` requires primary `relayer.require_auth()`.
+  - `release_by_relayer()` accepts any owner-authorized relayer in `AuthorizedRelayer` and enforces `relayer.require_auth()` plus `ProcessedRef` replay protection.
+  - Administrative operations (`add_relayer`, `remove_relayer`, `set_relayer`, `pause`, `unpause`, `withdraw_fees`, `set_fee_bps`) require `owner.require_auth()`. Removing the last remaining relayer is blocked (`CannotRemoveLastRelayer`).
 - **Fee Calculation**: `fee = (amount * fee_bps) / 10_000`. Net amount (`amount - fee`) transferred to recipient.
 - **Safety**: `paused` boolean guards release execution in emergencies.
 

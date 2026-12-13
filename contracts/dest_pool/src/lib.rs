@@ -24,6 +24,8 @@ pub enum Error {
     FeeTooHigh = 8,
     AlreadyProcessed = 9,
     MathOverflow = 10,
+    RelayerAlreadyAuthorized = 11,
+    CannotRemoveLastRelayer = 12,
 }
 
 #[contracttype]
@@ -38,6 +40,8 @@ enum DataKey {
     TotalReleased,
     ReleaseCount,
     ProcessedRef(BytesN<32>),
+    AuthorizedRelayer(Address),
+    RelayerCount,
 }
 
 #[contractevent(topics = ["liq_add"])]
@@ -65,6 +69,22 @@ pub struct RelayerUpdatedEvent {
     #[topic]
     pub owner: Address,
     pub new_relayer: Address,
+}
+
+#[contractevent(topics = ["rel_add"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelayerAddedEvent {
+    #[topic]
+    pub owner: Address,
+    pub relayer: Address,
+}
+
+#[contractevent(topics = ["rel_rem"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelayerRemovedEvent {
+    #[topic]
+    pub owner: Address,
+    pub relayer: Address,
 }
 
 #[contractevent(topics = ["fee_set"])]
@@ -125,6 +145,14 @@ impl DestPool {
         env.storage().instance().set(&DataKey::AccumulatedFees, &0i128);
         env.storage().instance().set(&DataKey::TotalReleased, &0i128);
         env.storage().instance().set(&DataKey::ReleaseCount, &0u64);
+        env.storage().instance().set(&DataKey::RelayerCount, &1u32);
+        let relayer_key = DataKey::AuthorizedRelayer(relayer);
+        env.storage().persistent().set(&relayer_key, &true);
+        env.storage().persistent().extend_ttl(
+            &relayer_key,
+            PERSISTENT_LIFETIME_THRESHOLD,
+            PERSISTENT_BUMP_AMOUNT,
+        );
         extend_instance(&env);
 
         Ok(())
@@ -159,7 +187,7 @@ impl DestPool {
         Ok(new_balance)
     }
 
-    /// Relayer calls release to pay out funds on destination chain to recipient minus fee.
+    /// Primary relayer calls release to pay out funds on destination chain to recipient minus fee.
     /// Enforces replay protection on `source_ref` so each cross-chain deposit settles at most once.
     pub fn release(
         env: Env,
@@ -172,7 +200,30 @@ impl DestPool {
             .instance()
             .get(&DataKey::Relayer)
             .ok_or(Error::NotInitialized)?;
+        Self::release_by_relayer(env, relayer, recipient, amount, source_ref)
+    }
+
+    /// Any owner-authorized relayer calls release_by_relayer to settle a cross-chain payment.
+    /// Preserves relayer authorization, pause guard, and `ProcessedRef` replay protection.
+    pub fn release_by_relayer(
+        env: Env,
+        relayer: Address,
+        recipient: Address,
+        amount: i128,
+        source_ref: BytesN<32>,
+    ) -> Result<i128, Error> {
+        if !env.storage().instance().has(&DataKey::Token) {
+            return Err(Error::NotInitialized);
+        }
+        if !Self::is_relayer(env.clone(), relayer.clone()) {
+            return Err(Error::NotRelayer);
+        }
         relayer.require_auth();
+        env.storage().persistent().extend_ttl(
+            &DataKey::AuthorizedRelayer(relayer),
+            PERSISTENT_LIFETIME_THRESHOLD,
+            PERSISTENT_BUMP_AMOUNT,
+        );
 
         let paused: bool = env
             .storage()
@@ -271,7 +322,7 @@ impl DestPool {
         Ok(payout)
     }
 
-    /// Owner updates the relayer address.
+    /// Owner updates the primary relayer address and ensures it is authorized.
     pub fn set_relayer(env: Env, new_relayer: Address) -> Result<(), Error> {
         let owner: Address = env
             .storage()
@@ -283,8 +334,97 @@ impl DestPool {
         env.storage()
             .instance()
             .set(&DataKey::Relayer, &new_relayer);
+
+        let key = DataKey::AuthorizedRelayer(new_relayer.clone());
+        if !env.storage().persistent().has(&key) {
+            let count: u32 = env
+                .storage()
+                .instance()
+                .get(&DataKey::RelayerCount)
+                .unwrap_or(0);
+            let next_count = count.checked_add(1).ok_or(Error::MathOverflow)?;
+            env.storage().persistent().set(&key, &true);
+            env.storage().persistent().extend_ttl(
+                &key,
+                PERSISTENT_LIFETIME_THRESHOLD,
+                PERSISTENT_BUMP_AMOUNT,
+            );
+            env.storage()
+                .instance()
+                .set(&DataKey::RelayerCount, &next_count);
+        }
+
         extend_instance(&env);
         RelayerUpdatedEvent { owner, new_relayer }.publish(&env);
+        Ok(())
+    }
+
+    /// Owner authorizes an additional relayer signer for multi-relayer resilience.
+    pub fn add_relayer(env: Env, relayer: Address) -> Result<(), Error> {
+        let owner: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Owner)
+            .ok_or(Error::NotInitialized)?;
+        owner.require_auth();
+
+        let key = DataKey::AuthorizedRelayer(relayer.clone());
+        if env.storage().persistent().has(&key) {
+            return Err(Error::RelayerAlreadyAuthorized);
+        }
+
+        let count: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::RelayerCount)
+            .unwrap_or(0);
+        let next_count = count.checked_add(1).ok_or(Error::MathOverflow)?;
+
+        env.storage().persistent().set(&key, &true);
+        env.storage().persistent().extend_ttl(
+            &key,
+            PERSISTENT_LIFETIME_THRESHOLD,
+            PERSISTENT_BUMP_AMOUNT,
+        );
+        env.storage()
+            .instance()
+            .set(&DataKey::RelayerCount, &next_count);
+        extend_instance(&env);
+
+        RelayerAddedEvent { owner, relayer }.publish(&env);
+        Ok(())
+    }
+
+    /// Owner revokes an authorized relayer signer (cannot remove the last remaining relayer).
+    pub fn remove_relayer(env: Env, relayer: Address) -> Result<(), Error> {
+        let owner: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Owner)
+            .ok_or(Error::NotInitialized)?;
+        owner.require_auth();
+
+        let key = DataKey::AuthorizedRelayer(relayer.clone());
+        if !env.storage().persistent().has(&key) {
+            return Err(Error::NotRelayer);
+        }
+
+        let count: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::RelayerCount)
+            .unwrap_or(0);
+        if count <= 1 {
+            return Err(Error::CannotRemoveLastRelayer);
+        }
+
+        env.storage().persistent().remove(&key);
+        env.storage()
+            .instance()
+            .set(&DataKey::RelayerCount, &(count - 1));
+        extend_instance(&env);
+
+        RelayerRemovedEvent { owner, relayer }.publish(&env);
         Ok(())
     }
 
@@ -401,6 +541,19 @@ impl DestPool {
         env.storage()
             .persistent()
             .has(&DataKey::ProcessedRef(source_ref))
+    }
+
+    pub fn is_relayer(env: Env, addr: Address) -> bool {
+        env.storage()
+            .persistent()
+            .has(&DataKey::AuthorizedRelayer(addr))
+    }
+
+    pub fn get_relayer_count(env: Env) -> Result<u32, Error> {
+        env.storage()
+            .instance()
+            .get(&DataKey::RelayerCount)
+            .ok_or(Error::NotInitialized)
     }
 
     pub fn get_balance(env: Env) -> Result<i128, Error> {
@@ -672,5 +825,77 @@ mod test {
         client.withdraw_fees(&owner, &5);
         let withdraw_events = env.events().all().filter_by_contract(&contract_id);
         assert_eq!(withdraw_events.events().len(), 1);
+    }
+
+    #[test]
+    fn test_multi_relayer_authorization_and_revocation() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (client, contract_id, token_client, token_admin, primary_relayer, _owner) =
+            setup_pool(&env, 50);
+        let secondary_relayer = Address::generate(&env);
+        let stranger = Address::generate(&env);
+        let recipient = Address::generate(&env);
+
+        token_admin.mint(&contract_id, &10_000);
+
+        // Primary relayer is authorized on initialize
+        assert!(client.is_relayer(&primary_relayer));
+        assert!(!client.is_relayer(&secondary_relayer));
+        assert_eq!(client.get_relayer_count(), 1);
+
+        // Cannot remove the last remaining relayer
+        assert_eq!(
+            client.try_remove_relayer(&primary_relayer),
+            Err(Ok(Error::CannotRemoveLastRelayer))
+        );
+
+        // Unauthorized caller cannot release
+        let ref1 = BytesN::from_array(&env, &[11u8; 32]);
+        assert_eq!(
+            client.try_release_by_relayer(&stranger, &recipient, &1_000, &ref1),
+            Err(Ok(Error::NotRelayer))
+        );
+
+        // Owner adds secondary relayer
+        client.add_relayer(&secondary_relayer);
+        assert!(client.is_relayer(&secondary_relayer));
+        assert_eq!(client.get_relayer_count(), 2);
+
+        // Adding duplicate relayer fails
+        assert_eq!(
+            client.try_add_relayer(&secondary_relayer),
+            Err(Ok(Error::RelayerAlreadyAuthorized))
+        );
+
+        // Secondary relayer can settle a payment
+        let payout = client.release_by_relayer(&secondary_relayer, &recipient, &1_000, &ref1);
+        assert_eq!(payout, 995);
+        assert_eq!(token_client.balance(&recipient), 995);
+        assert!(client.is_processed(&ref1));
+
+        // Cross-relayer replay protection: primary cannot replay ref1
+        assert_eq!(
+            client.try_release_by_relayer(&primary_relayer, &recipient, &1_000, &ref1),
+            Err(Ok(Error::AlreadyProcessed))
+        );
+
+        // Revoking secondary relayer blocks subsequent releases
+        client.remove_relayer(&secondary_relayer);
+        assert!(!client.is_relayer(&secondary_relayer));
+        assert_eq!(client.get_relayer_count(), 1);
+
+        let ref2 = BytesN::from_array(&env, &[12u8; 32]);
+        assert_eq!(
+            client.try_release_by_relayer(&secondary_relayer, &recipient, &1_000, &ref2),
+            Err(Ok(Error::NotRelayer))
+        );
+
+        // Removing a non-relayer fails with NotRelayer
+        assert_eq!(
+            client.try_remove_relayer(&stranger),
+            Err(Ok(Error::NotRelayer))
+        );
     }
 }
