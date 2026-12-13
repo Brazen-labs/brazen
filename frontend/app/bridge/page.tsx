@@ -5,6 +5,7 @@ import Nav from "../components/Nav";
 import Footer from "../components/Footer";
 import BridgeWidget from "../components/BridgeWidget";
 import StatusTracker from "../components/StatusTracker";
+import RelayerStatusBadge from "../components/RelayerStatusBadge";
 
 export default function BridgePage() {
   const [paymentId, setPaymentId] = useState<string | null>(null);
@@ -14,6 +15,9 @@ export default function BridgePage() {
       <Nav />
       <main className="flex flex-1 flex-col items-center px-6 py-16 md:py-24">
         <div className="w-full max-w-md text-center">
+          <div className="mb-4 flex justify-center">
+            <RelayerStatusBadge />
+          </div>
           <h1 className="text-4xl font-bold tracking-tight text-ink md:text-5xl">
             Settle USDC on Stellar Soroban
           </h1>
