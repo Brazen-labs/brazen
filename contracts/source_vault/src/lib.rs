@@ -105,6 +105,20 @@ pub struct OwnerUpdatedEvent {
     pub new_owner: Address,
 }
 
+#[contractevent(topics = ["paused"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PausedEvent {
+    #[topic]
+    pub owner: Address,
+}
+
+#[contractevent(topics = ["unpaused"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnpausedEvent {
+    #[topic]
+    pub owner: Address,
+}
+
 #[contract]
 pub struct SourceVault;
 
@@ -284,6 +298,7 @@ impl SourceVault {
 
         env.storage().instance().set(&DataKey::Paused, &true);
         extend_instance(&env);
+        PausedEvent { owner }.publish(&env);
         Ok(())
     }
 
@@ -297,6 +312,7 @@ impl SourceVault {
 
         env.storage().instance().set(&DataKey::Paused, &false);
         extend_instance(&env);
+        UnpausedEvent { owner }.publish(&env);
         Ok(())
     }
 
@@ -667,6 +683,14 @@ mod test {
         client.transfer_ownership(&next_owner);
         let owner_events = env.events().all().filter_by_contract(&contract_id);
         assert_eq!(owner_events.events().len(), 1);
+
+        client.pause();
+        let pause_events = env.events().all().filter_by_contract(&contract_id);
+        assert_eq!(pause_events.events().len(), 1);
+
+        client.unpause();
+        let unpause_events = env.events().all().filter_by_contract(&contract_id);
+        assert_eq!(unpause_events.events().len(), 1);
     }
 
     #[test]
