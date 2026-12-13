@@ -33,11 +33,14 @@ interface BridgeWidgetProps {
 }
 
 export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
-  const { publicKey, isConnected, setNetworkChainId } = useStellarWallet();
+  const { publicKey, isConnected, setNetworkChainId, signTransaction } = useStellarWallet();
 
   const [amount, setAmount] = useState("");
   const [recipientInput, setRecipientInput] = useState("");
   const [recipientTouched, setRecipientTouched] = useState(false);
+  const [showAdvancedXdr, setShowAdvancedXdr] = useState(false);
+  const [xdrInput, setXdrInput] = useState("");
+  const [isSigningXdr, setIsSigningXdr] = useState(false);
   const [phase, setPhase] = useState<SubmitPhase>("idle");
   const [formError, setFormError] = useState<string | null>(null);
   const [sourceChain, setSourceChain] = useState<StellarSourceNetwork>("stellarTestnet");
@@ -116,7 +119,25 @@ export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
         ? amountStroops - feeStroops
         : null;
   const feeBpsDisplay = effectiveQuote ? (effectiveQuote.feeBps / 100).toFixed(2) : "0.50";
-  const isBusy = phase !== "idle";
+  const isBusy = phase !== "idle" || isSigningXdr;
+
+  async function handleSignXdr() {
+    setFormError(null);
+    const raw = xdrInput.trim();
+    if (!raw) {
+      setFormError("Paste an unsigned Soroban transaction XDR before signing with Freighter.");
+      return;
+    }
+    try {
+      setIsSigningXdr(true);
+      const signed = await signTransaction(raw, activeNetwork.networkPassphrase);
+      setXdrInput(signed);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Failed to sign XDR with Freighter.");
+    } finally {
+      setIsSigningXdr(false);
+    }
+  }
 
   const canSubmit =
     isConnected &&
@@ -167,6 +188,7 @@ export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
           payer: publicKey,
           recipient: recipient.trim(),
           amount: amountStroops.toString(),
+          ...(xdrInput.trim() ? { signedXdr: xdrInput.trim() } : {}),
         }),
       });
 
@@ -186,6 +208,7 @@ export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
       const body = await response.json();
       setPhase("idle");
       setAmount("");
+      setXdrInput("");
       onSubmitted?.(body.id);
     } catch (err) {
       setPhase("idle");
@@ -310,6 +333,37 @@ export default function BridgeWidget({ onSubmitted }: BridgeWidgetProps) {
             <p className="mt-1.5 text-sm font-medium text-accent">
               Enter a valid 56-character Stellar address (G... or C...).
             </p>
+          )}
+        </div>
+
+        <div className="rounded-xl border border-border bg-surface/60 px-4 py-3">
+          <button
+            type="button"
+            onClick={() => setShowAdvancedXdr((prev) => !prev)}
+            className="flex w-full items-center justify-between text-left text-sm font-medium text-ink"
+          >
+            <span>Advanced: Attach or sign Soroban XDR</span>
+            <span className="text-xs text-body">{showAdvancedXdr ? "Hide" : "Optional"}</span>
+          </button>
+          {showAdvancedXdr && (
+            <div className="mt-3 flex flex-col gap-2">
+              <textarea
+                rows={3}
+                value={xdrInput}
+                onChange={(e) => setXdrInput(e.target.value)}
+                disabled={!isConnected || isBusy}
+                placeholder="Paste unsigned or signed base64 Soroban XDR..."
+                className="w-full rounded-xl border border-border bg-white px-3 py-2 font-mono text-xs text-ink outline-none focus:border-accent disabled:opacity-50"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSignXdr()}
+                disabled={!isConnected || isBusy || !xdrInput.trim()}
+                className="self-start rounded-full border border-border bg-white px-3.5 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isSigningXdr ? "Signing with Freighter..." : "Sign XDR with Freighter"}
+              </button>
+            </div>
           )}
         </div>
 
