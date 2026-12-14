@@ -51,6 +51,15 @@ export default function DashboardPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [refreshTick, setRefreshTick] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(false);
+
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const interval = setInterval(() => {
+      setRefreshTick((t) => t + 1);
+    }, 10_000);
+    return () => clearInterval(interval);
+  }, [autoRefresh]);
 
   useEffect(() => {
     let cancelled = false;
@@ -216,6 +225,18 @@ export default function DashboardPage() {
             </div>
             <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
               <RelayerStatusBadge />
+              <button
+                type="button"
+                onClick={() => setAutoRefresh((prev) => !prev)}
+                aria-pressed={autoRefresh}
+                className={`rounded-full px-3.5 py-2 text-xs font-medium transition-colors ${
+                  autoRefresh
+                    ? "bg-accent text-white"
+                    : "border border-border bg-white text-body hover:border-accent hover:text-ink"
+                }`}
+              >
+                {autoRefresh ? "Auto-refresh: ON (10s)" : "Auto-refresh"}
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -487,8 +508,18 @@ export default function DashboardPage() {
                           <td className="px-4 py-3 text-ink">
                             {formatStroops(BigInt(row.amount), STELLAR_DECIMALS)} USDC
                           </td>
-                          <td className="px-4 py-3 capitalize text-ink">
-                            {row.state.replace("_", " ")}
+                          <td className="px-4 py-3 text-ink">
+                            <div className="flex flex-col">
+                              <span className="capitalize">{row.state.replace("_", " ")}</span>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopy(`${row.id}:id`, row.id)}
+                                title={`Copy payment ID: ${row.id}`}
+                                className="self-start font-mono text-xs text-body hover:text-accent transition-colors"
+                              >
+                                {copiedKey === `${row.id}:id` ? "ID copied!" : `${row.id.slice(0, 8)}...`}
+                              </button>
+                            </div>
                           </td>
                           <td className="px-4 py-3">
                             {row.sourceTxHash ? (
